@@ -181,8 +181,7 @@
     }
     return L;
   }
-  function solveForward(L, vector, n) {
-    const y = new Float64Array(n);
+  function solveForward(L, vector, n, y = new Float64Array(n)) {
     for (let i = 0; i < n; i++) {
       let s = vector[i];
       for (let j = 0; j < i; j++) s -= L[i * n + j] * y[j];
@@ -232,9 +231,11 @@
       if (!best || score > best.score) best = { L, z, ell, score };
     }
     if (!best) return null;
+    const vars = project.variables;
+    const cov = new Float64Array(n), q = new Float64Array(n);
     function predict(code) {
-      const cov = encoded.map(row => kernel(distance2(project.variables, code, row), best.ell));
-      const q = solveForward(best.L, cov, n);
+      for (let i = 0; i < n; i++) cov[i] = kernel(distance2(vars, code, encoded[i]), best.ell);
+      solveForward(best.L, cov, n, q);
       return { mean: dot(q, best.z), deviation: Math.sqrt(Math.max(0, 1 - dot(q, q))) };
     }
     const incumbent = Math.max(...encoded.map(code => predict(code).mean));
@@ -250,11 +251,23 @@
       t * (-1.821255978 + t * 1.330274429))));
     return z < 0 ? tail : 1 - tail;
   }
+  // Log of analytic EI. In the negative tail, compute 1 - |z| Phi(z)/phi(z)
+  // from Laplace's Mills-ratio continued fraction as u/(|z|+u). This avoids
+  // both cancellation in the subtraction and underflow of the density.
   function improvement(mean, deviation, incumbent, margin) {
     const gap = mean - incumbent - margin;
-    if (deviation < 1e-12) return Math.max(0, gap);
+    if (!(deviation > 0)) return gap > 0 ? Math.log(gap) : -Infinity;
     const z = gap / deviation;
-    return Math.max(0, gap * normalCdf(z) + deviation * Math.exp(-0.5 * z * z) / Math.sqrt(2 * Math.PI));
+    if (z > 8) return Math.log(gap);
+    const logPhiDensity = -0.5 * z * z - 0.5 * Math.log(2 * Math.PI);
+    if (z < -2) {
+      const t = -z;
+      let u = 0;
+      for (let k = 32; k > 0; k--) u = k / (t + u);
+      return Math.log(deviation) + logPhiDensity + Math.log(u) - Math.log(t + u);
+    }
+    const normal = z * normalCdf(z) + Math.exp(logPhiDensity);
+    return Math.log(deviation) + Math.log(Math.max(Number.MIN_VALUE, normal));
   }
   function halton(index, base) {
     let f = 1, r = 0;
@@ -288,10 +301,13 @@
     const used = new Set(project.runs.map(r => key(r.values)));
     const seen = new Set();
     const output = [];
+    const stepped = vars.flatMap((v, i) => v.step === undefined ? [] : [i]);
     function add(values) {
-      if (!values.every((x, i) => validValue(vars[i], x))) return;
-      if (vars.some((v, i) => !onGrid(v, values[i]))) return;
-      values = values.map((x, i) => canonical(vars[i], x));
+      for (let i = 0; i < vars.length; i++) if (!validValue(vars[i], values[i])) return;
+      for (const i of stepped) {
+        if (!onGrid(vars[i], values[i])) return;
+        values[i] = canonical(vars[i], values[i]);
+      }
       const id = key(values);
       if (used.has(id) || seen.has(id) || blocked(project, values)) return;
       seen.add(id);
@@ -409,11 +425,11 @@
       return { status: "ok", method: observed.length < threshold ? "seed" : "flat", values: chosen,
         prediction: null, unique: observed.length, best: ranked[0] || null };
     }
-    let bestScore = -1, prediction;
+    let bestScore = -Infinity, prediction;
     for (const values of rows) {
       const pred = model.predict(encode(project.variables, values));
       const score = improvement(pred.mean, pred.deviation, model.incumbent, settings.improvementPct / 100);
-      if (score > bestScore) { bestScore = score; chosen = values; prediction = pred; }
+      if (chosen === undefined || score > bestScore) { bestScore = score; chosen = values; prediction = pred; }
     }
     return { status: "ok", method: "gp", values: chosen, unique: observed.length, best: ranked[0] || null,
       prediction: { mean: model.center + model.sign * model.spread * prediction.mean, sd: model.spread * prediction.deviation } };
@@ -530,7 +546,7 @@
     return answer;
   }
 
-  const api = { VERSION, MAX_RUNS, MAX_VARS, MAX_RULES, ADVANCED_DEFAULTS, validate, suggest, blocked, graph };
+  const api = { VERSION, MAX_RUNS, MAX_VARS, MAX_RULES, ADVANCED_DEFAULTS, validate, suggest, blocked, graph, logExpectedImprovement: improvement };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.Optimizer = api;
 })(globalThis);

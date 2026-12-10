@@ -249,3 +249,49 @@ test("a sole representable continuous point at a slice edge is not dropped", () 
   A.equal(g.status,"model");
   A.deepEqual(g.series.flat().map(p=>p.x),[1+e]);
 });
+test("analytic LogEI agrees with high precision reference in deep tails and typical range", () => {
+  // Independent reference: 65-digit mpmath evaluation of log(phi(z)+z*Phi(z)).
+  const logEI=O.logExpectedImprovement;
+  const known=[[-80,-3209.6834602964677],[-20,-206.9178385094251],[-8,-37.12236426169263],
+    [-2.01,-4.7956187275122675],[-2,-4.768783523917114],[-1,-2.4851210257126413],
+    [0,-.9189385332046728],[1,.08002621884930694],[8,2.0794415416798357],[20,2.995732273553991]];
+  let last=-Infinity;
+  for(const [z,ref] of known) {
+    const actual=logEI(z,1,0,0);
+    A.ok(Number.isFinite(actual)&&actual>last);
+    A.ok(Math.abs(actual-ref)<2e-5,`${z}: ${actual} != ${ref}`);
+    last=actual;
+  }
+  A.equal(Math.exp(logEI(-80,1,0,0)),0);
+  A.equal(logEI(-1,0,0,0),-Infinity);
+  A.equal(logEI(3,0,0,1),Math.log(2));
+});
+test("log-scale scoring distinguishes otherwise underflowing acquisition candidates", () => {
+  const f=O.logExpectedImprovement;
+  A.ok(f(-81,1,0,0)<f(-80,1,0,0));
+  A.equal(Math.exp(f(-81,1,0,0)),Math.exp(f(-80,1,0,0)));
+  A.ok(f(-1,2,0,0)>f(-1,0.25,0,0));
+});
+test("LogEI near its tail switch is monotone and within a small continuity tolerance", () => {
+  const f=z=>O.logExpectedImprovement(z,1,0,0);
+  const left=f(-2-1e-10), right=f(-2+1e-10);
+  A.ok(right>=left && right-left<2e-5);
+  A.ok(Math.abs(left+4.768783523917114)<2e-7);
+  A.ok(Math.abs(right+4.768783523917114)<2e-5);
+});
+test("an existing negative-tail ranking error is corrected, not just rescaled", () => {
+  // Previous EI's 5-term tail-CDF approximation returns 0 for candidate A
+  // and about 3.527e-22 for B. Independent high-precision math ranks A first.
+  const a={z:-8.71,sd:1}, b={z:-8.64,sd:0.5359048594847037};
+  function legacy({z,sd}) {
+    const t=1/(1+0.2316419*Math.abs(z)), phi=Math.exp(-.5*z*z)/Math.sqrt(2*Math.PI);
+    const cdf=phi*t*(.319381530+t*(-.356563782+t*(1.781477937+t*(-1.821255978+t*1.330274429))));
+    return Math.max(0, (z*sd)*cdf + sd*phi);
+  }
+  A.equal(legacy(a),0);
+  A.ok(legacy(b)>legacy(a));
+  const result=p=>O.logExpectedImprovement(p.z*p.sd,p.sd,0,0);
+  A.ok(result(a)>result(b));
+  A.ok(Math.abs(result(a)+43.21779352225)<1e-9);
+  A.ok(Math.abs(result(b)+43.21879402259)<1e-9);
+});
