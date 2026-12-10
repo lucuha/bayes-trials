@@ -132,9 +132,12 @@
   function draw(data, next, fullData, fullNext, latest) {
     const host = $("plot-svg");
     const note = $("plot-note");
-    note.textContent = frame === null ? messages[data.status] : "登録順の再生中です。予測と次の提案は、最新の表示に戻ると確認できます。";
+    note.textContent = frame === null ? messages[data.status] :
+      `この時点までの実測を表示しています。 ${data.status === "model" ?
+        "青い帯は、この時点までの実測から計算したモデル平均±1標準偏差です。安全範囲ではありません。" :
+        data.status === "pooled" ? "予測の幅を見るには、表示方法を「ほかの条件を固定（予測断面）」に切り替えてください。" : messages[data.status]}`;
     $("plot-latest-key").hidden = !data.measured.some(p => p.index === latest);
-    $("plot-model-key").hidden = $("plot-band-key").hidden = frame !== null;
+    $("plot-model-key").hidden = $("plot-band-key").hidden = !data.series.length;
     if (data.sampled) note.textContent += " 離散候補が多いため等間隔に抽出して表示しています。";
     if (data.status === "need-data") note.textContent += `（有効な条件 ${data.unique} / ${data.threshold}）`;
     $("plot-point-hint").hidden = !data.measured.length;
@@ -142,7 +145,7 @@
     $("plot-other-key").hidden = outside === 0;
     if (outside) {
       note.textContent += ` 四角の${outside}件は固定条件が異なる実測です。`;
-      if (frame === null) note.textContent += " 青い予測は固定条件で計算しています。";
+      if (data.series.length) note.textContent += " 青い予測は固定条件で計算しています。";
     }
     if (data.status === "model" && data.measured.length === outside)
       note.textContent += " この固定条件と一致する実測はありません。";
@@ -159,7 +162,12 @@
     }
     const ys = [];
     fullData.measured.forEach(p => ys.push(p.y));
-    fullData.series.flat().forEach(p => ys.push(p.mean - p.sd, p.mean + p.sd));
+    const extend = series => {
+      for (const part of series) for (const p of part) ys.push(p.mean - p.sd, p.mean + p.sd);
+    };
+    extend(fullData.series);
+    // Keep the usual scale unless it would clip the historical uncertainty.
+    if (data !== fullData) extend(data.series);
     const predicted = next && !next.outside ? next.prediction : null;
     if (fullNext?.prediction && !fullNext.outside) ys.push(fullNext.prediction.mean);
     const hasY = ys.length > 0;
@@ -278,8 +286,18 @@
   function paint() {
     if (!cached || cached.project !== project || cached.epoch !== epoch) return;
     const fullData = cached.data, fullNext = nextPoint();
-    const data = frame === null ? fullData : { ...fullData, series:[], sampled:false,
-      measured:fullData.measured.filter(p => p.index <= frame) };
+    let data = fullData;
+    if (frame !== null && frame < project.runs.length) {
+      if (fullData.status === "pooled") {
+        data = { ...fullData, measured: fullData.measured.filter(p => p.index <= frame) };
+      } else {
+        // Fit using a prefix, not a filter on measurements from the final fit.
+        if (!cached.replay.has(frame)) cached.replay.set(frame, O.graph(
+          { ...project, runs: project.runs.slice(0, frame) }, axis,
+          mode === "slice" ? fixed : null, $("plot-all").checked));
+        data = cached.replay.get(frame);
+      }
+    }
     const next = frame === null ? fullNext : null;
     const limit = frame ?? project.runs.length;
     const latest = project.runs.findLastIndex((r,i) => i < limit && r.status === "observed") + 1;
@@ -339,12 +357,13 @@
       if (token !== epoch || !project) return;
       try {
         const data = O.graph(project, axis, mode === "slice" ? fixed : null, $("plot-all").checked);
-        cached = { data, project, epoch:token };
+        cached = { data, project, epoch:token, replay:new Map() };
         paint();
       } catch (error) {
         host.replaceChildren();
         $("plot-values").replaceChildren();
         $("plot-other-key").hidden = $("plot-suggestion-key").hidden = true;
+        $("plot-model-key").hidden = $("plot-band-key").hidden = $("plot-latest-key").hidden = true;
         $("plot-point-hint").hidden = true;
         $("plot-note").textContent = error.message;
       } finally { host.removeAttribute("aria-busy"); }
@@ -397,7 +416,7 @@
       $("plot-values").querySelector(".chart-next-row")?.remove();
       $("plot-suggestion-key").hidden = true;
     }
-    if (project) paint();
+    if (project && frame === null) paint();
   }
   window.BayesPlot = { update, setSuggestion, onRunsSelected(callback) { runSelection = callback; } };
 })();

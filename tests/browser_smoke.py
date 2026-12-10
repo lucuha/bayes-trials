@@ -144,6 +144,19 @@ try:
         page.locator("#plot-mode").select_option("slice")
         expect(page.locator("#plot-svg svg .chart-mean-dot").first).to_be_attached()
         expect(page.locator("#plot-note")).to_contain_text("安全範囲ではありません")
+        expect(page.locator("#plot-band-key")).to_be_visible()
+        slider.fill("3")
+        expect(page.locator("#plot-band-key")).to_be_hidden()
+        expect(page.locator("#plot-note")).to_contain_text("3 / 4")
+        slider.fill("4")
+        expect(page.locator("#plot-svg .chart-band").first).to_be_attached()
+        expect(page.locator("#plot-band-key")).to_be_visible()
+        expect(page.locator("#plot-note")).to_contain_text("この時点までの実測から計算")
+        expect(page.locator("#plot-svg .chart-next-main")).to_have_count(0)
+        skipped_before = page.locator("#plot-svg .chart-band").evaluate_all("(marks) => marks.map(m => m.outerHTML)")
+        slider.fill("5")
+        assert page.locator("#plot-svg .chart-band").evaluate_all("(marks) => marks.map(m => m.outerHTML)") == skipped_before
+        page.locator("#plot-live").click()
         page.locator("#plot-axis").select_option("1")
         expect(page.locator("#plot-svg svg .chart-mean-dot")).to_have_count(1)
         expect(page.locator("#plot-svg svg .chart-forbidden")).to_have_count(1)
@@ -180,6 +193,21 @@ try:
         expect(page.locator("#plot-overview .chart-next")).to_have_count(1)
         expect(page.locator("#plot-overview select").first).to_have_value("pca")
         page.locator("#plot-mode").select_option("slice")
+        page.locator("#plot-details summary").click()
+        expect(page.locator("#plot-values table")).to_be_visible()
+        slider.fill("5")
+        expect(page.locator("#plot-band-key")).to_be_visible()
+        def model_means():
+            return page.locator("#plot-values tr").evaluate_all(
+                "(rows) => rows.filter(r => r.cells[0]?.textContent === 'モデル').map(r => r.cells[2].textContent)")
+        means_before = model_means()
+        assert means_before
+        expect(page.locator("#plot-values").get_by_role("button", name="試行 6")).to_have_count(0)
+        slider.fill("6")
+        assert model_means() != means_before
+        slider.fill("5")
+        assert model_means() == means_before
+        page.locator("#plot-live").click()
         expect(page.locator("#plot-match-suggestion")).to_be_visible()
         # Guarantee an off-slice setting on the integer Y axis.
         y = int(page.locator("#recommendation dl dd").nth(1).inner_text())
