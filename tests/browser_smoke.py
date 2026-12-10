@@ -13,7 +13,7 @@ class Handler(SimpleHTTPRequestHandler):
     def log_message(self, format_, *args):
         pass
 
-# Exercise project-root links exactly as they behave under /bayes-koji/.
+# Exercise project-root links exactly as they behave under /bayes-trials/.
 server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory=ROOT.parent))
 threading.Thread(target=server.serve_forever, daemon=True).start()
 base = f"http://127.0.0.1:{server.server_port}/{ROOT.name}/"
@@ -27,7 +27,7 @@ try:
         page.on("request", lambda request: outbound.append(request.url) if not request.url.startswith(base) else None)
         page.goto(base)
         assert page.evaluate("document.documentElement.scrollWidth") == 390
-        expect(page.get_by_role("heading", name="施工・実験の条件探索")).to_be_visible()
+        expect(page.get_by_role("heading", name="試行条件のベイズ最適化")).to_be_visible()
         page.locator("#objective").fill("作業時間（分）")
         page.locator("#variables .variable").nth(0).get_by_text("名前・単位").locator("input").fill("供給量")
         page.locator("#variables .variable").nth(0).get_by_text("上限").locator("input").fill("10")

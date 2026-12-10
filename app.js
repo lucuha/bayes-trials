@@ -2,6 +2,7 @@
   "use strict";
   const O = window.Optimizer;
   const $ = id => document.getElementById(id);
+  // Keep the original key so existing records survive the repository/Pages rename.
   const STORAGE_KEY = "bayes-koji-project-v1";
   const labels = { continuous: "連続値", integer: "整数", categorical: "選択肢" };
   const blank = () => ({ name: "", kind: "continuous", min: 0, max: 1, levels: [] });
@@ -498,8 +499,8 @@
         { name: "材料種", kind: "categorical", levels: ["架空A", "架空B"] }],
       rules: [[{ index: 0, min: 10, max: 12 }, { index: 2, level: "架空B" }]],
       runs: [[2,1,"架空A",35],[5.2,3,"架空B",23],[8,2,"架空A",25],[11,4,"架空A",30]].map(
-        ([x,n,c,result]) => ({ values: [x,n,c], result, status: "observed", note: "架空例。実際の施工には使用しないでください。" }))
-    }, "架空のサンプルを読み込みました。実際の施工条件ではありません。");
+        ([x,n,c,result]) => ({ values: [x,n,c], result, status: "observed", note: "架空の試行データ。使い方の確認用です。" }))
+    }, "架空の試行データを読み込みました。");
     renderAll();
   });
   try {
