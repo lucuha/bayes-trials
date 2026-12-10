@@ -159,11 +159,23 @@
       root.append(band);
     }
     const points = (part, fn) => part.map(p => `${fx(p.x)},${fy(fn(p))}`).join(" ");
+    const predictedX = [...new Set(data.series.flat().map(p => fx(p.x)))].sort((a, b) => a - b);
+    // Give discrete conditions separate filled intervals, without suggesting a
+    // prediction between levels or an uncertainty in the horizontal coordinate.
+    const slot = levels ? spanX / levels.length :
+      data.variable.step !== undefined || data.variable.kind === "integer" ?
+        spanX * ((data.variable.step ?? 1) / (data.variable.max - data.variable.min)) : Infinity;
+    const intervalWidths = new Map(predictedX.map((x, i) => [x, Math.min(8, 0.36 * slot,
+      0.36 * (x - (predictedX[i - 1] ?? -Infinity)), 0.36 * ((predictedX[i + 1] ?? Infinity) - x))]));
     function interval(p) {
       const x = fx(p.x), upper = fy(p.mean + p.sd), lower = fy(p.mean - p.sd);
-      root.append(svg("line", { x1: x, x2: x, y1: upper, y2: lower, class: "chart-model" }),
-        svg("line", { x1: x - 3, x2: x + 3, y1: upper, y2: upper, class: "chart-model" }),
-        svg("line", { x1: x - 3, x2: x + 3, y1: lower, y2: lower, class: "chart-model" }),
+      const half = intervalWidths.get(x);
+      const left = Math.max(bounds.left, x - half), right = Math.min(bounds.right, x + half);
+      if (right > left && lower > upper)
+        root.append(svg("rect", { x: left, y: upper, width: right - left, height: lower - upper, class: "chart-band chart-interval" }));
+      root.append(svg("line", { x1: x, x2: x, y1: upper, y2: lower, class: "chart-model chart-whisker" }),
+        svg("line", { x1: left, x2: right, y1: upper, y2: upper, class: "chart-model" }),
+        svg("line", { x1: left, x2: right, y1: lower, y2: lower, class: "chart-model" }),
         svg("circle", { cx: x, cy: fy(p.mean), r: 3, class: "chart-mean-dot" }));
     }
     for (const part of data.series) {
@@ -182,11 +194,11 @@
       hits.get(id).indices.push(p.index);
     }
     for (const p of hits.values()) {
-      const mark = svg("circle", { cx: fx(p.x), cy: fy(p.y), r: p.indices.length > 1 ? 6 : 4,
+      const mark = svg("circle", { cx: fx(p.x), cy: fy(p.y), r: p.indices.length > 1 ? 7 : 5.5,
         class: p.excludedCount === p.indices.length ? "chart-excluded-dot" : p.excludedCount > 0 ? "chart-mixed-dot" : "chart-measured" });
       mark.append(svg("title", {}, `試行 ${p.indices.join("・")}：${p.x} / ${p.y}${p.excludedCount ? `（除外 ${p.excludedCount}件）` : ""}`));
       root.append(mark);
-      if (p.indices.length > 1) root.append(svg("text", { x: fx(p.x) + 7, y: fy(p.y) - 6, class: "chart-text" }, `×${p.indices.length}`));
+      if (p.indices.length > 1) root.append(svg("text", { x: fx(p.x) + 9, y: fy(p.y) - 7, class: "chart-text" }, `×${p.indices.length}`));
     }
     host.append(root);
   }

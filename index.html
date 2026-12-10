@@ -127,8 +127,11 @@
       </div>
       <div class="grid" id="plot-fixed" hidden></div>
     </div>
-    <div id="plot-legend" class="chart-legend" hidden><span>● 実測</span><span>○ 除外対象の実測（重なりは ×件数）</span>
-      <span>━ モデル平均</span><span>■ ±1モデル標準偏差</span><span>▧ 除外範囲</span></div>
+    <div id="plot-legend" class="chart-legend" hidden><span><i class="chart-key chart-key-measured" aria-hidden="true"></i>実測</span>
+      <span><i class="chart-key chart-key-excluded" aria-hidden="true"></i>除外対象の実測（重なりは ×件数）</span>
+      <span><i class="chart-key chart-key-model" aria-hidden="true"></i>モデル平均</span>
+      <span><i class="chart-key chart-key-band" aria-hidden="true"></i>予測の幅（±1モデル標準偏差）</span>
+      <span><i class="chart-key chart-key-forbidden" aria-hidden="true"></i>除外範囲</span></div>
     <p id="plot-note" class="hint" role="status">設定を保存すると表示できます。</p>
     <div id="plot-svg" class="chart"></div>
     <details id="plot-details" hidden>
