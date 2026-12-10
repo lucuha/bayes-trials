@@ -75,9 +75,8 @@
   };
   function addTable(data) {
     const box = $("plot-values");
-    box.replaceChildren();
     const predictions = data.series.flat();
-    if (!data.measured.length && !predictions.length) return;
+    if (!data.measured.length && !predictions.length) { box.replaceChildren(); return; }
     const outer = el("div", undefined, "table-scroll");
     outer.tabIndex = 0;
     outer.setAttribute("aria-label", "グラフの値一覧");
@@ -96,11 +95,10 @@
       "—", m.values.map((x, i) => `${project.variables[i].name}＝${x}`).join("、")]));
     predictions.forEach(p => append(["モデル", p.x, short(p.mean), short(p.sd), "固定条件の断面"]));
     table.append(header, body);
-    outer.append(table); box.append(outer);
+    outer.append(table); box.replaceChildren(outer);
   }
   function draw(data) {
     const host = $("plot-svg");
-    host.replaceChildren();
     const note = $("plot-note");
     note.textContent = messages[data.status];
     if (data.sampled) note.textContent += " 離散候補が多いため等間隔に抽出して表示しています。";
@@ -109,6 +107,7 @@
       note.textContent += " この固定条件と一致する実測はありません。";
     if (!data.measured.length && !data.series.length) {
       note.textContent += " この表示に該当する実測はありません。";
+      host.replaceChildren();
       return;
     }
     const ys = [];
@@ -200,19 +199,28 @@
       root.append(mark);
       if (p.indices.length > 1) root.append(svg("text", { x: fx(p.x) + 9, y: fy(p.y) - 7, class: "chart-text" }, `×${p.indices.length}`));
     }
-    host.append(root);
+    host.replaceChildren(root);
   }
+  let pending;
   function schedule() {
     const token = ++epoch;
-    $("plot-svg").replaceChildren();
-    $("plot-values").replaceChildren();
-    $("plot-note").textContent = "グラフを計算中…";
-    setTimeout(() => {
+    clearTimeout(pending);
+    const host = $("plot-svg");
+    host.setAttribute("aria-busy", "true");
+    if (!host.firstChild && !$("plot-note").textContent.startsWith("グラフを計算中"))
+      $("plot-note").textContent = "グラフを計算中…";
+    // Keep the old graph and table visible until both replacements are ready
+    // to paint. A short debounce coalesces rapid changes and resize events.
+    pending = setTimeout(() => {
       if (token !== epoch || !project) return;
       try {
         const data = O.graph(project, axis, mode === "slice" ? fixed : null);
         draw(data); addTable(data);
-      } catch (error) { $("plot-note").textContent = error.message; }
+      } catch (error) {
+        host.replaceChildren();
+        $("plot-values").replaceChildren();
+        $("plot-note").textContent = error.message;
+      } finally { host.removeAttribute("aria-busy"); }
     }, 35);
   }
   function update(value) {
@@ -220,6 +228,8 @@
     project = value;
     if (!project) {
       ++epoch;
+      clearTimeout(pending);
+      $("plot-svg").removeAttribute("aria-busy");
       summaryKey = undefined;
       $("plot-controls").hidden = $("plot-legend").hidden = $("plot-details").hidden = true;
       $("plot-svg").replaceChildren(); $("plot-values").replaceChildren();
