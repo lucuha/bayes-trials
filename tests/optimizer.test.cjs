@@ -295,3 +295,30 @@ test("an existing negative-tail ranking error is corrected, not just rescaled", 
   A.ok(Math.abs(result(a)+43.21779352225)<1e-9);
   A.ok(Math.abs(result(b)+43.21879402259)<1e-9);
 });
+
+test("manual prediction agrees with suggestion and with the matching prediction slice", () => {
+  const variables = [v("x", "integer", 0, 10), v("type", "categorical", ["A", "B"])];
+  const runs = [obs([0, "A"], 10), obs([3, "A"], 3), obs([7, "B"], 20), obs([10, "B"], 24)];
+  for (const direction of ["min", "max"]) {
+    const p = project(variables, runs, { direction });
+    const s = O.suggest(p);
+    const result = O.predict(p, s.values);
+    A.deepEqual(result, { status: "ok", ...s.prediction });
+    const slice = O.graph(p, 0, s.values).series.flat().find(p => p.x === s.values[0]);
+    A.deepEqual(result, {status:"ok", mean:slice.mean, sd:slice.sd});
+    A.equal(p.runs.length, 4);
+  }
+});
+
+test("manual prediction validates inputs, handles unavailable model and permits off-grid numeric values", () => {
+  const p = project([{ ...v("x", "continuous", 0, 10), step: 2 }]);
+  A.deepEqual(O.predict(p, [1.25]), { status: "need-data", unique: 0, threshold: 4 });
+  A.throws(() => O.predict(p, [11]), /範囲/);
+  A.throws(() => O.predict(p, []), /すべて/);
+  A.throws(() => O.predict(project([v("x", "integer", 0, 10)]), [1.25]), /種類/);
+  A.throws(() => O.predict(project([v("type", "categorical", ["A", "B"])]), ["C"]), /種類/);
+  A.deepEqual(O.predict({ ...p, rules: [[{ index:0, min:0, max:2 }]] }, [1.25]), { status:"blocked" });
+  const runs = [0, 2, 4, 6].map(x => obs([x], 4));
+  A.deepEqual(O.predict({ ...p, runs }, [1.25]), { status:"flat" });
+  A.equal(O.predict({ ...p, runs: runs.map((r, i) => ({...r, result: i})) }, [1.25]).status, "ok");
+});

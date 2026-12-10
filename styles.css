@@ -153,3 +153,8 @@ footer { color:var(--muted); padding:.3rem 0 2rem; font-size:.86rem; }
 #plot-replay { margin:.7rem 0; }
 #plot-replay label { display:flex; flex-wrap:wrap; gap:.4rem .65rem; align-items:center; }
 #plot-frame { flex:1 1 12rem; width:100%; accent-color:var(--brand); }
+
+#predict-fields { border:0; padding:0; min-width:0; margin:0; }
+#predict-fields legend { font-weight:650; margin:0 0 .4rem; }
+#predict-fields .actions { margin-top:.65rem; }
+#predict-result:empty { display:none; }

@@ -435,6 +435,24 @@
       prediction: { mean: model.center + model.sign * model.spread * prediction.mean, sd: model.spread * prediction.deviation } };
   }
 
+  function predict(raw, input) {
+    const project = validate(raw);
+    check(Array.isArray(input) && input.length === project.variables.length, "すべての条件を入力してください。");
+    const values = project.variables.map((v, i) => {
+      check(validValue(v, input[i]), `「${v.name}」を設定した範囲・種類に合わせて入力してください。`);
+      return canonical(v, input[i]);
+    });
+    if (blocked(project, values)) return { status: "blocked" };
+    const observed = observations(project);
+    const threshold = effectiveAdvanced(project).minDistinct;
+    if (observed.length < threshold) return { status: "need-data", unique: observed.length, threshold };
+    const model = fit(project, observed);
+    if (!model) return { status: "flat" };
+    const prediction = model.predict(encode(project.variables, values));
+    return { status: "ok", mean: model.center + model.sign * model.spread * prediction.mean,
+      sd: model.spread * prediction.deviation };
+  }
+
   function sliceFits(variables, values, axis, fixed) {
     return !fixed || variables.every((v, i) => {
       if (i === axis) return true;
@@ -546,7 +564,7 @@
     return answer;
   }
 
-  const api = { VERSION, MAX_RUNS, MAX_VARS, MAX_RULES, ADVANCED_DEFAULTS, validate, suggest, blocked, graph, sliceFits, logExpectedImprovement: improvement };
+  const api = { VERSION, MAX_RUNS, MAX_VARS, MAX_RULES, ADVANCED_DEFAULTS, validate, suggest, predict, blocked, graph, sliceFits, logExpectedImprovement: improvement };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.Optimizer = api;
 })(globalThis);

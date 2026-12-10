@@ -9,7 +9,7 @@
   const display = x => typeof x === "number" ? String(Number(x.toPrecision(6))) : x;
   let project = null;
   let editing = [];
-  let runFields = [];
+  let runFields = [], predictFields = [], predictSchema;
   let ruleFields = [];
   let volatile = false;
   let setupDirty = false;
@@ -162,16 +162,56 @@
     $("setup-pending").textContent = "設定の変更はまだ保存されていません。";
     clearSuggestion();
   }
-  function renderRun() {
-    const host = $("run-fields");
-    host.replaceChildren();
-    runFields = (project?.variables || []).map(v => {
+  function refreshPrediction() {
+    const schema = project ? JSON.stringify(project.variables) : null;
+    const host = $("predict-values");
+    if (schema !== predictSchema || !project) {
+      predictSchema = schema;
+      host.replaceChildren();
+      predictFields = conditionInputs(host);
+    }
+    $("predict-fields").disabled = !project || setupDirty;
+    $("predict-prefill").hidden = !currentSuggestion;
+    $("predict-result").textContent = !project ? "探索範囲を保存すると使えます。" :
+      setupDirty ? "変更した設定を保存してから予測してください。" : "";
+  }
+  function conditionInputs(host) {
+    return (project?.variables || []).map(v => {
       const field = v.kind === "categorical" ? select([["", "選択してください"], ...v.levels.map(x => [x, x])]) :
         input("number", "", { min: v.min, max: v.max, step: v.kind === "integer" ? "1" : "any", placeholder: `${v.min} 〜 ${v.max}` });
       field.required = true;
       host.append(label(v.name, field));
       return field;
     });
+  }
+  $("predict-form").addEventListener("input", () => { $("predict-result").textContent = ""; });
+  $("predict-prefill").addEventListener("click", () => {
+    if (!currentSuggestion || setupDirty) return;
+    predictFields.forEach((field, i) => { field.value = currentSuggestion.values[i]; });
+    $("predict-result").textContent = "";
+  });
+  $("predict-form").addEventListener("submit", event => {
+    event.preventDefault();
+    if (!project || setupDirty) return;
+    const host = $("predict-result");
+    host.replaceChildren();
+    try {
+      const values = predictFields.map((field, i) => project.variables[i].kind === "categorical" ? field.value : readNumber(field));
+      const result = O.predict(project, values);
+      if (result.status === "blocked") host.textContent = "この組み合わせは除外ルールに該当するため、予測しません。";
+      else if (result.status === "need-data")
+        host.textContent = `予測には異なる条件での実測があと${result.threshold - result.unique}件必要です（${result.unique} / ${result.threshold}件）。`;
+      else if (result.status === "flat") host.textContent = "測定値の差を区別できないため、まだ予測できません。";
+      else host.append(el("h3", `予測：${project.objective}`),
+        el("p", `予測平均：${display(result.mean)}`),
+        el("p", `予測の幅（±1標準偏差）：${display(result.mean - result.sd)} 〜 ${display(result.mean + result.sd)}`),
+        el("p", "モデルの不確かさの目安です。実測値や安全範囲を保証するものではありません。", "small"));
+    } catch (error) { host.textContent = error.message; }
+  });
+  function renderRun() {
+    const host = $("run-fields");
+    host.replaceChildren();
+    runFields = conditionInputs(host);
     $("run-status").value = "observed";
     $("result").value = "";
     $("note").value = "";
@@ -347,6 +387,7 @@
   $("overview-details").addEventListener("toggle", updateOverview);
   function clearSuggestion() {
     currentSuggestion = null;
+    refreshPrediction();
     window.BayesPlot.update(project);
     window.BayesPlot.setSuggestion(null);
     updateProgress();
@@ -366,6 +407,7 @@
     renderInstructions();
   }
   function renderAll() {
+    predictSchema = undefined;
     renderSetup(); renderInstructions(); renderRules(); renderRun(); renderHistory(); clearSuggestion();
   }
   function prefill(values, message) {
@@ -382,6 +424,7 @@
     const host = $("recommendation");
     host.replaceChildren();
     currentSuggestion = result.status === "ok" ? result : null;
+    $("predict-prefill").hidden = !currentSuggestion;
     window.BayesPlot.setSuggestion(currentSuggestion);
     updateOverview();
     if (result.status !== "ok") {

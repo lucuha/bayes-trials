@@ -7,12 +7,12 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="description" content="時間や費用がかかる試行で、過去の測定値から次に試す条件を提案するブラウザ内ツール。">
   <title>試行条件のベイズ最適化</title>
-  <link rel="stylesheet" href="styles.css?v=review-runs">
-  <script src="optimizer.js?v=stable-ei" defer></script>
+  <link rel="stylesheet" href="styles.css?v=manual-prediction">
+  <script src="optimizer.js?v=manual-prediction" defer></script>
   <script src="progress.js?v=review-runs" defer></script>
-  <script src="plot.js?v=review-runs" defer></script>
+  <script src="plot.js?v=replay-band" defer></script>
   <script src="plot-overview.js" defer></script>
-  <script src="app.js?v=bayes-trials" defer></script>
+  <script src="app.js?v=manual-prediction" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">本文へ移動</a>
@@ -110,6 +110,21 @@
     <button id="compute" type="button">候補を提案</button></div>
     <p class="hint">条件は自動で実施されません。提案を記録欄に転記し、安全を確認して実行した後で測定値を記録してください。</p>
     <div class="recommendation" id="recommendation" aria-live="polite" tabindex="-1"><p>設定を保存すると、候補を計算できます。</p></div>
+    <details id="predict-details">
+      <summary>条件を入力して結果を予測</summary>
+      <p class="hint">記録済みの実測から、指定した条件での結果を予測します。入力内容は試行として保存されません。</p>
+      <form id="predict-form">
+        <fieldset id="predict-fields">
+          <legend>予測する条件</legend>
+          <div class="grid" id="predict-values"></div>
+          <div class="actions">
+            <button type="submit" class="secondary">予測する</button>
+            <button type="button" id="predict-prefill" class="quiet" hidden>提案条件を入力</button>
+          </div>
+        </fieldset>
+      </form>
+      <div id="predict-result" class="recommendation" role="status"></div>
+    </details>
     <details>
       <summary>提案の計算方法と限界</summary>
       <p>異なる条件で得た測定が自動設定では4点未満（詳細設定で変更可）、または測定値の差を区別できないときは、すでに試した点から離れた条件を提案します。初回は範囲中央付近です。</p>
