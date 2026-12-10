@@ -7,9 +7,9 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="description" content="試行コストの高い施工・実験の条件を、過去の測定値から一件ずつ提案するブラウザ内ツール。">
   <title>施工・実験の条件探索</title>
-  <link rel="stylesheet" href="styles.css">
-  <script src="optimizer.js" defer></script>
-  <script src="plot.js" defer></script>
+  <link rel="stylesheet" href="styles.css?v=all-runs">
+  <script src="optimizer.js?v=all-runs" defer></script>
+  <script src="plot.js?v=all-runs" defer></script>
   <script src="plot-overview.js" defer></script>
   <script src="app.js" defer></script>
 </head>
@@ -126,8 +126,10 @@
           <option value="all">すべての実測</option><option value="slice">ほかの条件を固定（予測断面）</option></select></label>
       </div>
       <div class="grid" id="plot-fixed" hidden></div>
+      <label class="toggle-label" id="plot-all-label" hidden><input type="checkbox" id="plot-all" checked>ほかの条件での実測も重ねる</label>
     </div>
     <div id="plot-legend" class="chart-legend" hidden><span><i class="chart-key chart-key-measured" aria-hidden="true"></i>実測</span>
+      <span id="plot-other-key" hidden><i class="chart-key chart-key-other" aria-hidden="true"></i>固定条件と異なる実測</span>
       <span><i class="chart-key chart-key-excluded" aria-hidden="true"></i>除外対象の実測（重なりは ×件数）</span>
       <span><i class="chart-key chart-key-model" aria-hidden="true"></i>モデル平均</span>
       <span><i class="chart-key chart-key-band" aria-hidden="true"></i>予測の幅（±1モデル標準偏差）</span>

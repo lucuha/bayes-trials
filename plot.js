@@ -40,6 +40,7 @@
     const host = $("plot-fixed");
     host.replaceChildren();
     host.hidden = mode !== "slice" || project.variables.length === 1;
+    $("plot-all-label").hidden = host.hidden;
     $("plot-mode-label").hidden = project.variables.length === 1;
     if (host.hidden) return;
     project.variables.forEach((v, i) => {
@@ -91,7 +92,7 @@
       line.append(...values.map(v => el("td", v)));
       body.append(line);
     };
-    data.measured.forEach(m => append([m.excluded ? `試行 ${m.index}（除外）` : `試行 ${m.index}`, m.x, m.y,
+    data.measured.forEach(m => append([`試行 ${m.index}${m.excluded ? "（除外）" : ""}${m.otherSlice ? "（断面外）" : ""}`, m.x, m.y,
       "—", m.values.map((x, i) => `${project.variables[i].name}＝${x}`).join("、")]));
     predictions.forEach(p => append(["モデル", p.x, short(p.mean), short(p.sd), "固定条件の断面"]));
     table.append(header, body);
@@ -103,7 +104,10 @@
     note.textContent = messages[data.status];
     if (data.sampled) note.textContent += " 離散候補が多いため等間隔に抽出して表示しています。";
     if (data.status === "need-data") note.textContent += `（有効な条件 ${data.unique} / ${data.threshold}）`;
-    if (data.status === "model" && !data.measured.length)
+    const outside = data.measured.filter(p => p.otherSlice).length;
+    $("plot-other-key").hidden = outside === 0;
+    if (outside) note.textContent += ` 四角の${outside}件は固定条件が異なる実測です。青い予測は固定条件で計算しています。`;
+    if (data.status === "model" && data.measured.length === outside)
       note.textContent += " この固定条件と一致する実測はありません。";
     if (!data.measured.length && !data.series.length) {
       note.textContent += " この表示に該当する実測はありません。";
@@ -186,16 +190,19 @@
     }
     const hits = new Map();
     for (const p of data.measured) {
-      const id = JSON.stringify([p.x, p.y]);
+      const id = JSON.stringify([p.x, p.y, Boolean(p.otherSlice)]);
       if (!hits.has(id)) hits.set(id, { ...p, indices: [], excludedCount: 0 });
       const bin = hits.get(id);
       bin.excludedCount += p.excluded ? 1 : 0;
       hits.get(id).indices.push(p.index);
     }
-    for (const p of hits.values()) {
-      const mark = svg("circle", { cx: fx(p.x), cy: fy(p.y), r: p.indices.length > 1 ? 7 : 5.5,
-        class: p.excludedCount === p.indices.length ? "chart-excluded-dot" : p.excludedCount > 0 ? "chart-mixed-dot" : "chart-measured" });
-      mark.append(svg("title", {}, `試行 ${p.indices.join("・")}：${p.x} / ${p.y}${p.excludedCount ? `（除外 ${p.excludedCount}件）` : ""}`));
+    for (const p of [...hits.values()].sort((a, b) => Number(Boolean(b.otherSlice)) - Number(Boolean(a.otherSlice)))) {
+      const x = fx(p.x), y = fy(p.y);
+      const mark = p.otherSlice ? svg("rect", { x: x - 4, y: y - 4, width: 8, height: 8, rx: 1,
+        class: p.excludedCount === p.indices.length ? "chart-other-excluded" : p.excludedCount > 0 ? "chart-other-mixed" : "chart-other" }) :
+        svg("circle", { cx: x, cy: y, r: p.indices.length > 1 ? 7 : 5.5,
+          class: p.excludedCount === p.indices.length ? "chart-excluded-dot" : p.excludedCount > 0 ? "chart-mixed-dot" : "chart-measured" });
+      mark.append(svg("title", {}, `試行 ${p.indices.join("・")}：${p.x} / ${p.y}${p.otherSlice ? "（断面外）" : ""}${p.excludedCount ? `（除外 ${p.excludedCount}件）` : ""}`));
       root.append(mark);
       if (p.indices.length > 1) root.append(svg("text", { x: fx(p.x) + 9, y: fy(p.y) - 7, class: "chart-text" }, `×${p.indices.length}`));
     }
@@ -214,11 +221,12 @@
     pending = setTimeout(() => {
       if (token !== epoch || !project) return;
       try {
-        const data = O.graph(project, axis, mode === "slice" ? fixed : null);
+        const data = O.graph(project, axis, mode === "slice" ? fixed : null, $("plot-all").checked);
         draw(data); addTable(data);
       } catch (error) {
         host.replaceChildren();
         $("plot-values").replaceChildren();
+        $("plot-other-key").hidden = true;
         $("plot-note").textContent = error.message;
       } finally { host.removeAttribute("aria-busy"); }
     }, 35);
@@ -250,6 +258,7 @@
   }
   $("plot-axis").addEventListener("change", () => { axis = Number($("plot-axis").value); renderControls(); schedule(); });
   $("plot-mode").addEventListener("change", () => { mode = $("plot-mode").value; renderControls(); schedule(); });
+  $("plot-all").addEventListener("change", schedule);
   let lastNarrow;
   if ("ResizeObserver" in window) new ResizeObserver(entries => {
     const current = entries[0].contentRect.width < 560;

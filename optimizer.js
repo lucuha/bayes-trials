@@ -429,7 +429,7 @@
         4 * Number.EPSILON * Math.max(Math.abs(x), Math.abs(y)));
     });
   }
-  function graph(raw, axis, fixed = null) {
+  function graph(raw, axis, fixed = null, showAll = false) {
     const p = validate(raw);
     check(Number.isInteger(axis) && axis >= 0 && axis < p.variables.length, "横軸の条件を選んでください。");
     const v = p.variables[axis];
@@ -438,9 +438,13 @@
     if (fixed !== null) check(Array.isArray(fixed) && fixed.length === p.variables.length &&
       p.variables.every((field, i) => i === axis || validValue(field, fixed[i])),
       "固定条件の値・範囲を確認してください。");
-    const measured = p.runs.flatMap((row, i) => row.status !== "observed" ||
-        !sliceFits(p.variables, row.values, axis, fixed) ? [] :
-      [{ x: row.values[axis], y: row.result, values: row.values, excluded: blocked(p, row.values), index: i + 1 }]);
+    const measured = p.runs.flatMap((row, i) => {
+      if (row.status !== "observed") return [];
+      const matches = sliceFits(p.variables, row.values, axis, fixed);
+      if (!matches && !showAll) return [];
+      return [{ x: row.values[axis], y: row.result, values: row.values,
+        excluded: blocked(p, row.values), index: i + 1, ...(!matches && { otherSlice: true }) }];
+    });
     const observed = observations(p);
     const kind = v.kind === "continuous" && v.step === undefined ? "curve" : "point";
     const series = [];

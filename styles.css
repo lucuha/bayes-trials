@@ -115,6 +115,10 @@ footer { color:var(--muted); padding:.3rem 0 2rem; font-size:.86rem; }
 .chart-legend > span { display:inline-flex; align-items:center; gap:.35rem; }
 .chart-key { display:inline-block; flex:none; width:.8rem; height:.8rem; }
 .chart-key-measured { background:#be440d; border-radius:50%; }
+.chart-other { fill:#e9a772; stroke:#784017; stroke-width:1.2; }
+.chart-other-excluded { fill:#fff; stroke:#783c58; stroke-width:1.6; }
+.chart-other-mixed { fill:#e9a772; stroke:#783c58; stroke-width:1.8; }
+.chart-key-other { background:#e9a772; border:1px solid #784017; border-radius:3px; }
 .chart-key-excluded { background:#fff; border:2px solid #783c58; border-radius:50%; }
 .chart-key-model { height:2px; background:#105a96; }
 .chart-key-band { background:#64a9e46e; }
