@@ -85,3 +85,28 @@ footer { color:var(--muted); padding:.3rem 0 2rem; font-size:.86rem; }
 #advanced-fields legend { font-size:.93rem; color:var(--muted); }
 #advanced-fields:disabled { opacity:.68; }
 #advanced-fields label .small { font-weight:400; }
+
+.chart { max-width:100%; }
+.chart svg { display:block; width:100%; height:auto; overflow:hidden; }
+.chart-grid { stroke:#d7e1da; stroke-width:1; }
+.chart-text { font-size:12px; fill:#385149; }
+.chart-label { font-size:13px; font-weight:650; fill:#172720; }
+.chart-band { fill:#82baec; fill-opacity:.35; }
+.chart-model { fill:none; stroke:#105a96; stroke-width:2; }
+.chart-mean-dot { fill:#105a96; stroke:#fff; stroke-width:1; }
+.chart-measured { fill:#1e704c; stroke:#fff; stroke-width:1; }
+.chart-excluded-dot { fill:#fff; stroke:#ad492e; stroke-width:1.7; }
+.chart-forbidden { fill:#eabaac; fill-opacity:.38; }
+.chart-legend { display:flex; flex-wrap:wrap; gap:.25rem .75rem; color:#365249; font-size:.84rem; }
+#plot-fixed { align-items:end; }
+#plot-values { margin-top:.55rem; }
+
+.chart-mixed-dot { fill:#1e704c; stroke:#ad492e; stroke-width:2; }
+
+#plot-overview { display:grid; gap:.65rem; min-width:0; }
+#plot-overview .bo-overview-svg { display:block; width:100%; height:auto; max-height:410px; background:#fbfdfb; border:1px solid var(--line); border-radius:12px; }
+.bo-overview-svg text { font-size:15px; fill:var(--muted); }
+.bo-overview-svg circle { cursor:pointer; }
+.bo-overview-svg circle:focus { stroke-width:3; stroke:#101b20; outline:none; }
+.bo-overview-detail { min-height:1.65em; overflow-wrap:anywhere; }
+.bo-overview-key { display:flex; justify-content:space-between; gap:.35rem .9rem; flex-wrap:wrap; }

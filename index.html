@@ -9,6 +9,8 @@
   <title>施工・実験の条件探索</title>
   <link rel="stylesheet" href="styles.css">
   <script src="optimizer.js" defer></script>
+  <script src="plot.js" defer></script>
+  <script src="plot-overview.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -30,6 +32,7 @@
     <a href="#setup">01 <span>探索範囲を設定</span></a>
     <a href="#record">02 <span>結果を記録</span></a>
     <a href="#suggest">03 <span>次の条件を提案</span></a>
+    <a href="#plot">04 <span>結果をグラフで確認</span></a>
   </nav>
 
   <section class="card" id="setup" aria-labelledby="setup-title">
@@ -111,6 +114,31 @@
       <p>異なる条件で得た測定が自動設定では4点未満（詳細設定で変更可）、または測定値の差を区別できないときは、すでに試した点から離れた条件を提案します。初回は範囲中央付近です。</p>
       <p>続いてガウス過程（Matérn 5/2）で結果と不確かさを推定し、期待改善量が高い点を探索します。同じ条件の測定は平均とばらつきを用います。予測の「±」はモデル上の標準偏差で、次の測定値の保証区間ではありません。</p>
       <p>条件数が多い場合や除外条件が複雑な場合は、候補を近似探索します。提案が最適とは限らず、入力していない禁止条件や現場の制約は判断できません。</p>
+    </details>
+  </section>
+  <section class="card" id="plot" aria-labelledby="plot-title">
+    <div class="section-head"><div><p class="tag">STEP 04</p><h2 id="plot-title">条件と結果のグラフ</h2></div></div>
+    <p class="hint">横軸に条件を1つ、縦軸に目的の結果を表示します。複数条件を使う場合は、他の条件を固定してモデルの予測断面を見られます。</p>
+    <div id="plot-controls" hidden>
+      <div class="grid">
+        <label>横軸の条件<select id="plot-axis"></select></label>
+        <label id="plot-mode-label">表示方法<select id="plot-mode">
+          <option value="all">すべての実測</option><option value="slice">ほかの条件を固定（予測断面）</option></select></label>
+      </div>
+      <div class="grid" id="plot-fixed" hidden></div>
+    </div>
+    <div id="plot-legend" class="chart-legend" hidden><span>● 実測</span><span>○ 除外対象の実測（重なりは ×件数）</span>
+      <span>━ モデル平均</span><span>■ ±1モデル標準偏差</span><span>▧ 除外範囲</span></div>
+    <p id="plot-note" class="hint" role="status">設定を保存すると表示できます。</p>
+    <div id="plot-svg" class="chart"></div>
+    <details id="plot-details" hidden>
+      <summary>グラフの数値を表で見る</summary>
+      <div id="plot-values"></div>
+    </details>
+    <details id="overview-details">
+      <summary>2条件の比較・全体の俯瞰</summary>
+      <p class="hint">条件を2軸、実測結果を点の色で表示します。この図には予測値や予測の幅は表示しません。</p>
+      <div id="plot-overview"></div>
     </details>
   </section>
   <section class="card backup" aria-labelledby="backup-title">

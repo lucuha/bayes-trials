@@ -80,6 +80,40 @@ try:
         expect(page.locator("#recommendation")).to_contain_text("期待改善量")
         expect(page.locator("#recommendation")).to_contain_text("モデル上の標準偏差")
         expect(page.locator("#recommendation")).to_contain_text("異なる条件：4件")
+        expect(page.locator("#plot-svg svg .chart-measured")).to_have_count(4)
+        expect(page.locator("#plot-svg svg .chart-model")).to_have_count(0)
+        page.locator("#plot-mode").select_option("slice")
+        expect(page.locator("#plot-svg svg .chart-mean-dot").first).to_be_attached()
+        expect(page.locator("#plot-note")).to_contain_text("安全範囲ではありません")
+        page.locator("#plot-axis").select_option("1")
+        expect(page.locator("#plot-svg svg .chart-mean-dot")).to_have_count(1)
+        expect(page.locator("#plot-svg svg .chart-forbidden")).to_have_count(1)
+        page.locator("#plot-details summary").click()
+        expect(page.locator("#plot-values table")).to_be_visible()
+        page.locator("#plot-axis").select_option("0")
+        page.locator("#plot-mode").select_option("all")
+        page.locator("#overview-details summary").click()
+        expect(page.locator("#plot-overview svg")).to_be_visible()
+        expect(page.locator("#plot-overview svg circle")).to_have_count(4)
+        expect(page.locator("#plot-overview option[value=pca]")).to_be_disabled()
+        synthetic = {
+            "version": 1, "objective": "架空スコア", "direction": "max", "noise": "low",
+            "variables": [{"name": x, "kind": "integer", "min": 0, "max": 10} for x in ("X", "Y", "Z")],
+            "rules": [],
+            "runs": [{"values": v, "status": "observed", "result": 100-2*(v[0]-7)**2-3*(v[1]-3)**2-(v[2]-8)**2,
+                      "note": ""} for v in [[0,0,0],[10,0,10],[0,10,10],[10,10,0],[5,5,5],[7,3,8]]],
+        }
+        saved = page.evaluate("localStorage.getItem('bayes-koji-project-v1')")
+        page.evaluate("(data) => localStorage.setItem('bayes-koji-project-v1', data)", json.dumps(synthetic))
+        page.reload()
+        page.locator("#overview-details summary").click()
+        page.locator("#plot-overview select").first.select_option("pca")
+        expect(page.locator("#plot-overview")).to_contain_text("条件のばらつき")
+        expect(page.locator("#plot-overview svg circle")).to_have_count(6)
+        page.locator("#plot-overview svg circle").last.focus()
+        expect(page.locator(".bo-overview-detail")).to_contain_text("100")
+        page.evaluate("(data) => localStorage.setItem('bayes-koji-project-v1', data)", saved)
+        page.reload()
         with page.expect_download() as download_info:
             page.locator("#export").click()
         downloaded = download_info.value

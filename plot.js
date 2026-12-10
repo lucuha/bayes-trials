@@ -1,0 +1,237 @@
+(() => {
+  "use strict";
+  const O = window.Optimizer;
+  const $ = id => document.getElementById(id);
+  const NS = "http://www.w3.org/2000/svg";
+  const short = x => typeof x !== "number" ? x : Math.abs(x) > 1e6 || (x && Math.abs(x) < 1e-4)
+    ? x.toExponential(2) : String(Number(x.toPrecision(5)));
+  let project = null;
+  let summaryKey, mode = "all", axis = 0, fixed, epoch = 0;
+  function el(tag, title, cls) {
+    const node = document.createElement(tag);
+    if (title !== undefined) node.textContent = title;
+    if (cls) node.className = cls;
+    return node;
+  }
+  function svg(tag, attrs = {}, title) {
+    const node = document.createElementNS(NS, tag);
+    for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
+    if (title !== undefined) node.textContent = title;
+    return node;
+  }
+  function options(control, entries, current) {
+    control.replaceChildren(...entries.map(([value, label]) => {
+      const opt = el("option", label);
+      opt.value = value;
+      return opt;
+    }));
+    control.value = current;
+  }
+  function initFixed() {
+    // Latest allowed measurement anchors the first slice; otherwise start
+    // at a midpoint/first category the operator can edit.
+    const reference = project.runs.slice().reverse().find(row =>
+      row.status === "observed" && !O.blocked(project, row.values));
+    fixed = project.variables.map((v, i) => reference ? reference.values[i] :
+      v.kind === "categorical" ? v.levels[0] :
+        v.kind === "integer" ? Math.floor(v.min + (v.max - v.min) / 2) : v.min + (v.max - v.min) / 2);
+  }
+  function renderControls() {
+    const host = $("plot-fixed");
+    host.replaceChildren();
+    host.hidden = mode !== "slice" || project.variables.length === 1;
+    $("plot-mode-label").hidden = project.variables.length === 1;
+    if (host.hidden) return;
+    project.variables.forEach((v, i) => {
+      if (i === axis) return;
+      const label = el("label", v.name);
+      const input = el(v.kind === "categorical" ? "select" : "input");
+      if (v.kind === "categorical") options(input, v.levels.map(x => [x, x]), fixed[i]);
+      else {
+        input.type = "number";
+        input.min = v.min; input.max = v.max;
+        input.step = v.kind === "integer" ? "1" : "any";
+        input.value = fixed[i];
+      }
+      input.addEventListener("change", () => {
+        fixed[i] = v.kind === "categorical" ? input.value : input.valueAsNumber;
+        schedule();
+      });
+      label.append(input);
+      host.append(label);
+    });
+    const reset = el("button", "最後の有効な実測条件に合わせる", "quiet");
+    reset.type = "button";
+    reset.disabled = !project.runs.some(row => row.status === "observed" && !O.blocked(project, row.values));
+    reset.addEventListener("click", () => { initFixed(); renderControls(); schedule(); });
+    host.append(reset);
+  }
+  const messages = {
+    pooled: "他の条件が異なる測定も含めて表示しています。横軸の条件だけが結果を変えたとは限りません。予測を見るには固定条件を選んでください。",
+    blocked: "この固定条件の組合せでは表示できる許容点がありません。除外ルールと固定条件を確認してください。",
+    "need-data": "予測に必要な異なる条件での実測がまだ揃っていません。測定点のみ表示します。",
+    flat: "測定値の違いを識別できないため、予測線は表示しません。",
+    model: "この断面に対するモデル平均と±1標準偏差です。測定値の予測区間・安全範囲ではありません。"
+  };
+  function addTable(data) {
+    const box = $("plot-values");
+    box.replaceChildren();
+    const predictions = data.series.flat();
+    if (!data.measured.length && !predictions.length) return;
+    const outer = el("div", undefined, "table-scroll");
+    outer.tabIndex = 0;
+    outer.setAttribute("aria-label", "グラフの値一覧");
+    const table = el("table"), header = el("thead"), body = el("tbody"), row = el("tr");
+    for (const title of ["種別", data.variable.name, project.objective, "モデル標準偏差", "条件"]) {
+      const th = el("th", title);
+      th.scope = "col"; row.append(th);
+    }
+    header.append(row);
+    const append = values => {
+      const line = el("tr");
+      line.append(...values.map(v => el("td", v)));
+      body.append(line);
+    };
+    data.measured.forEach(m => append([m.excluded ? `試行 ${m.index}（除外）` : `試行 ${m.index}`, m.x, m.y,
+      "—", m.values.map((x, i) => `${project.variables[i].name}＝${x}`).join("、")]));
+    predictions.forEach(p => append(["モデル", p.x, short(p.mean), short(p.sd), "固定条件の断面"]));
+    table.append(header, body);
+    outer.append(table); box.append(outer);
+  }
+  function draw(data) {
+    const host = $("plot-svg");
+    host.replaceChildren();
+    const note = $("plot-note");
+    note.textContent = messages[data.status];
+    if (data.sampled) note.textContent += " 離散候補が多いため等間隔に抽出して表示しています。";
+    if (data.status === "need-data") note.textContent += `（有効な条件 ${data.unique} / ${data.threshold}）`;
+    if (data.status === "model" && !data.measured.length)
+      note.textContent += " この固定条件と一致する実測はありません。";
+    if (!data.measured.length && !data.series.length) {
+      note.textContent += " この表示に該当する実測はありません。";
+      return;
+    }
+    const ys = [];
+    data.measured.forEach(p => ys.push(p.y));
+    data.series.flat().forEach(p => ys.push(p.mean - p.sd, p.mean + p.sd));
+    let lo = Math.min(...ys), hi = Math.max(...ys);
+    const pad = hi === lo ? Math.max(Math.abs(lo) * 0.08, 1e-12) : (hi - lo) * 0.07;
+    lo -= pad; hi += pad;
+    const narrow = host.clientWidth > 0 && host.clientWidth < 560;
+    const width = narrow ? 420 : 720, height = narrow ? 350 : 380;
+    const bounds = { left: narrow ? 69 : 82, right: width - 19, top: 24, bottom: height - 62 };
+    const spanX = bounds.right - bounds.left, spanY = bounds.bottom - bounds.top;
+    const levels = data.variable.levels;
+    const fx = levels
+      ? value => bounds.left + spanX * ((levels.indexOf(value) + 0.5) / levels.length)
+      : value => bounds.left + spanX * ((value - data.variable.min) / (data.variable.max - data.variable.min));
+    const fy = value => bounds.bottom - spanY * ((value - lo) / (hi - lo));
+    const root = svg("svg", { viewBox: `0 0 ${width} ${height}`, role: "img", "aria-labelledby": "plot-svg-title" });
+    root.append(svg("title", { id: "plot-svg-title" }, `${data.variable.name}と${project.objective}の実測・予測。数値は下の表でも見られます。`));
+    for (let i = 0; i <= 4; i++) {
+      const y = lo + (hi - lo) * (i / 4), py = fy(y);
+      root.append(svg("line", { x1: bounds.left, x2: bounds.right, y1: py, y2: py, class: "chart-grid" }),
+        svg("text", { x: bounds.left - 6, y: py + 4, "text-anchor": "end", class: "chart-text" }, short(y)));
+    }
+    if (levels) {
+      const showEvery = Math.max(1, Math.ceil(levels.length / (narrow ? 3 : 6)));
+      levels.forEach((value, i) => {
+        if (i % showEvery === 0 || i === levels.length - 1)
+          root.append(svg("text", { x: fx(value), y: bounds.bottom + 18, "text-anchor": "middle", class: "chart-text" },
+            value.length > (narrow ? 8 : 12) ? value.slice(0, narrow ? 7 : 11) + "…" : value));
+      });
+    } else {
+      for (let i = 0; i <= 4; i++) {
+        const x = data.variable.min + (data.variable.max - data.variable.min) * (i / 4);
+        root.append(svg("text", { x: fx(x), y: bounds.bottom + 18, "text-anchor": "middle", class: "chart-text" }, short(x)));
+      }
+    }
+    const trimLabel = (s, n) => s.length <= n ? s : s.slice(0, n - 1) + "…";
+    root.append(svg("text", { x: bounds.left, y: 15, class: "chart-label" }, trimLabel(project.objective, narrow ? 31 : 50)),
+      svg("text", { x: (bounds.left + bounds.right) / 2, y: height - 12, "text-anchor": "middle", class: "chart-label" },
+        trimLabel(data.variable.name, narrow ? 31 : 50)));
+    for (const f of data.forbidden) {
+      const x = fx(f.lo ?? f.x), end = f.hi === undefined ? x : fx(f.hi);
+      const half = f.x !== undefined && levels ? spanX / levels.length / 2 : 0;
+      const band = svg("rect", { x: Math.max(bounds.left, x - half - (end === x && !half ? 1 : 0)),
+        y: bounds.top, width: Math.max(2, end - x + half * 2), height: spanY, class: "chart-forbidden" });
+      band.append(svg("title", {}, f.x !== undefined ? `除外: ${f.x}` : `除外: ${f.lo}〜${f.hi}`));
+      root.append(band);
+    }
+    const points = (part, fn) => part.map(p => `${fx(p.x)},${fy(fn(p))}`).join(" ");
+    function interval(p) {
+      const x = fx(p.x), upper = fy(p.mean + p.sd), lower = fy(p.mean - p.sd);
+      root.append(svg("line", { x1: x, x2: x, y1: upper, y2: lower, class: "chart-model" }),
+        svg("line", { x1: x - 3, x2: x + 3, y1: upper, y2: upper, class: "chart-model" }),
+        svg("line", { x1: x - 3, x2: x + 3, y1: lower, y2: lower, class: "chart-model" }),
+        svg("circle", { cx: x, cy: fy(p.mean), r: 3, class: "chart-mean-dot" }));
+    }
+    for (const part of data.series) {
+      if (data.kind !== "curve" || part.length < 2) { part.forEach(interval); continue; }
+      const upper = points(part, p => p.mean + p.sd);
+      const lower = points(part.slice().reverse(), p => p.mean - p.sd);
+      root.append(svg("polygon", { points: `${upper} ${lower}`, class: "chart-band" }),
+        svg("polyline", { points: points(part, p => p.mean), class: "chart-model" }));
+    }
+    const hits = new Map();
+    for (const p of data.measured) {
+      const id = JSON.stringify([p.x, p.y]);
+      if (!hits.has(id)) hits.set(id, { ...p, indices: [], excludedCount: 0 });
+      const bin = hits.get(id);
+      bin.excludedCount += p.excluded ? 1 : 0;
+      hits.get(id).indices.push(p.index);
+    }
+    for (const p of hits.values()) {
+      const mark = svg("circle", { cx: fx(p.x), cy: fy(p.y), r: p.indices.length > 1 ? 6 : 4,
+        class: p.excludedCount === p.indices.length ? "chart-excluded-dot" : p.excludedCount > 0 ? "chart-mixed-dot" : "chart-measured" });
+      mark.append(svg("title", {}, `試行 ${p.indices.join("・")}：${p.x} / ${p.y}${p.excludedCount ? `（除外 ${p.excludedCount}件）` : ""}`));
+      root.append(mark);
+      if (p.indices.length > 1) root.append(svg("text", { x: fx(p.x) + 7, y: fy(p.y) - 6, class: "chart-text" }, `×${p.indices.length}`));
+    }
+    host.append(root);
+  }
+  function schedule() {
+    const token = ++epoch;
+    $("plot-svg").replaceChildren();
+    $("plot-values").replaceChildren();
+    $("plot-note").textContent = "グラフを計算中…";
+    setTimeout(() => {
+      if (token !== epoch || !project) return;
+      try {
+        const data = O.graph(project, axis, mode === "slice" ? fixed : null);
+        draw(data); addTable(data);
+      } catch (error) { $("plot-note").textContent = error.message; }
+    }, 35);
+  }
+  function update(value) {
+    if (value === project) return;
+    project = value;
+    if (!project) {
+      ++epoch;
+      summaryKey = undefined;
+      $("plot-controls").hidden = $("plot-legend").hidden = $("plot-details").hidden = true;
+      $("plot-svg").replaceChildren(); $("plot-values").replaceChildren();
+      $("plot-note").textContent = "設定を保存すると表示できます。";
+      return;
+    }
+    const key = JSON.stringify(project.variables);
+    if (summaryKey !== key) {
+      summaryKey = key;
+      axis = Math.min(axis, project.variables.length - 1);
+      mode = project.variables.length > 1 ? "all" : "slice";
+      initFixed();
+    }
+    $("plot-controls").hidden = $("plot-legend").hidden = $("plot-details").hidden = false;
+    options($("plot-axis"), project.variables.map((v, i) => [i, v.name]), axis);
+    $("plot-mode").value = mode;
+    renderControls(); schedule();
+  }
+  $("plot-axis").addEventListener("change", () => { axis = Number($("plot-axis").value); renderControls(); schedule(); });
+  $("plot-mode").addEventListener("change", () => { mode = $("plot-mode").value; renderControls(); schedule(); });
+  let lastNarrow;
+  if ("ResizeObserver" in window) new ResizeObserver(entries => {
+    const current = entries[0].contentRect.width < 560;
+    if (current !== lastNarrow) { lastNarrow = current; if (project) schedule(); }
+  }).observe($("plot-svg"));
+  window.BayesPlot = { update };
+})();

@@ -13,6 +13,7 @@
   let volatile = false;
   let setupDirty = false;
   let suggestionEpoch = 0;
+  let overviewProject;
 
   function feedback(message, error = false) {
     const box = $("feedback");
@@ -272,7 +273,15 @@
       return fields;
     });
   }
+  function updateOverview() {
+    if (!$("overview-details").open || overviewProject === project) return;
+    window.BayesPlotOverview.render($("plot-overview"), project);
+    overviewProject = project;
+  }
+  $("overview-details").addEventListener("toggle", updateOverview);
   function clearSuggestion() {
+    window.BayesPlot.update(project);
+    updateOverview();
     suggestionEpoch++;
     $("compute").disabled = !project || setupDirty;
     $("recommendation").replaceChildren(el("p",

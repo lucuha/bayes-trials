@@ -180,3 +180,72 @@ test("advanced v1 backups normalize approved fields and reject invalid types or 
     A.throws(()=>O.validate({...base,advanced:entry}));
   A.deepEqual(O.validate({...base,advanced:{enabled:false}}).advanced,O.ADVANCED_DEFAULTS);
 });
+test("graph keeps repeated measurements, excludes skipped rows, and never pools GP predictions", () => {
+  const vars=[v("position","continuous",0,10),v("type","categorical",["A","B"]),v("runs","integer",1,3)];
+  const p=project(vars,[obs([1,"A",1],4),obs([1,"A",1],6),obs([1,"B",1],9),obs([2,"A",1],3),
+    skip([3,"A",1]),obs([8,"A",1],12),obs([9,"A",3],14)],
+    { rules:[[{index:1,level:"B"}]] });
+  const pooled=O.graph(p,0);
+  A.equal(pooled.status,"pooled");
+  A.equal(pooled.measured.length,6);
+  A.equal(pooled.measured.filter(x=>x.excluded).length,1);
+  A.deepEqual(pooled.series,[]);
+  const slice=O.graph(p,0,[null,"A",1]);
+  A.equal(slice.status,"model");
+  A.ok(slice.series.flat().every(pt=>Number.isFinite(pt.mean)&&pt.sd>=0));
+  A.deepEqual(slice.measured.map(x=>x.index),[1,2,4,6]);
+  A.throws(()=>O.graph(p,0,[null,"C",1]));
+  A.throws(()=>O.graph(p,100));
+  const blocked=O.graph(p,0,[null,"B",1]);
+  A.equal(blocked.status,"blocked");
+  A.equal(blocked.measured[0].excluded,true);
+});
+test("graph never bridges a narrow excluded band or exact forbidden point", () => {
+  const p=project([v("axis","continuous",0,1)], [0,.15,.35,.6,.8,1].map(x=>obs([x],x*x)),
+    {rules:[[{index:0,min:.501,max:.50100000001}],[{index:0,min:.7,max:.7}]]});
+  const g=O.graph(p,0);
+  A.equal(g.status,"model");
+  A.equal(g.series.length,3);
+  A.equal(g.forbidden.length,2);
+  for(const part of g.series) {
+    A.ok(part.every(x=>!O.blocked(p,[x.x])));
+    A.ok(!(part[0].x<.501 && part.at(-1).x>.50100000001));
+    A.ok(!(part[0].x<.7 && part.at(-1).x>.7));
+  }
+});
+test("discrete/category graph uses unconnected predictions and respects model thresholds", () => {
+  const vars=[v("material","categorical",["A","B","C","D","E"]),{...v("temp","continuous",.1,1.1), step:.2}];
+  const p=project(vars,[obs(["A",.1],1),obs(["A",.3],2),obs(["B",.3],3),obs(["C",.3],6)]);
+  const cat=O.graph(p,0,[null,.3]);
+  A.equal(cat.status,"model");
+  A.equal(cat.kind,"point");
+  A.deepEqual(cat.series.map(x=>x[0].x),["A","B","C","D","E"]);
+  A.ok(cat.series.every(x=>x.length===1));
+  const numeric=O.graph(p,1,["A",null]);
+  A.equal(numeric.kind,"point");
+  A.deepEqual(numeric.series.map(x=>x[0].x),[.1,.3,.5,.7,.9,1.1]);
+  const advanced=O.graph({...p,advanced:{enabled:true,minDistinct:5}},0,[null,.3]);
+  A.equal(advanced.status,"need-data");
+  A.equal(advanced.series.length,0);
+});
+test("empty and flat graphs avoid fabricated uncertainty, large discrete axes stay bounded", () => {
+  const empty=project([v("x","continuous",0,10)]);
+  A.equal(O.graph(empty,0).status,"need-data");
+  A.deepEqual(O.graph(empty,0).series,[]);
+  const flat=project([v("x","integer",0,100000)], [0,1,2,3].map(x=>obs([x],2)));
+  A.equal(O.graph(flat,0).status,"flat");
+  const p={...flat,runs:[0,1,2,3].map(x=>obs([x],x))};
+  const g=O.graph(p,0);
+  A.equal(g.status,"model");
+  A.equal(g.sampled,true);
+  A.equal(g.series.length,96);
+});
+test("a sole representable continuous point at a slice edge is not dropped", () => {
+  const e=Number.EPSILON;
+  const vars=[v("x","continuous",1,1+e),v("mode","categorical",["A","B","C","D","E"])];
+  const data=["B","C","D","E"].map((m,i)=>obs([1+e,m],i));
+  const p=project(vars,data,{rules:[[{index:0,min:1,max:1},{index:1,level:"A"}]]});
+  const g=O.graph(p,0,[null,"A"]);
+  A.equal(g.status,"model");
+  A.deepEqual(g.series.flat().map(p=>p.x),[1+e]);
+});

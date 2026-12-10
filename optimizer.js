@@ -366,17 +366,14 @@
     return { rows: output, exact: false };
   }
 
-  function suggest(raw) {
-    const project = validate(raw);
-    const settings = effectiveAdvanced(project);
+  function observations(project) {
     const groups = new Map();
     for (const row of project.runs) if (row.status === "observed" && !blocked(project, row.values)) {
       const id = key(row.values);
       if (!groups.has(id)) groups.set(id, { values: row.values, samples: [] });
       groups.get(id).samples.push(row.result);
     }
-    const sign = project.direction === "max" ? 1 : -1;
-    const observed = [...groups.values()].map(({ values, samples }) => {
+    return [...groups.values()].map(({ values, samples }) => {
       const count = samples.length;
       const mean = samples.reduce((sum, y) => sum + y / count, 0);
       const scale = Math.max(...samples.map(y => Math.abs(y - mean)));
@@ -384,6 +381,13 @@
         sum + ((y - mean) / scale) ** 2, 0)) : 0;
       return { values, count, mean, repeatDeviation };
     });
+  }
+
+  function suggest(raw) {
+    const project = validate(raw);
+    const settings = effectiveAdvanced(project);
+    const sign = project.direction === "max" ? 1 : -1;
+    const observed = observations(project);
     const ranked = observed.slice().sort((a, b) => sign * (b.mean - a.mean));
     const { rows, exact } = candidates(project, ranked, settings.density);
     if (!rows.length) return { status: exact ? "exhausted" : "no-candidate", unique: observed.length };
@@ -415,7 +419,114 @@
       prediction: { mean: model.center + model.sign * model.spread * prediction.mean, sd: model.spread * prediction.deviation } };
   }
 
-  const api = { VERSION, MAX_RUNS, MAX_VARS, MAX_RULES, ADVANCED_DEFAULTS, validate, suggest, blocked };
+  function sliceFits(variables, values, axis, fixed) {
+    return !fixed || variables.every((v, i) => {
+      if (i === axis) return true;
+      const x = fixed[i], y = values[i];
+      if (v.kind !== "continuous") return x === y;
+      // Permit decimal representation noise, not nearby experimental points.
+      return Math.abs(x - y) <= Math.min((v.max - v.min) * 1e-9,
+        4 * Number.EPSILON * Math.max(Math.abs(x), Math.abs(y)));
+    });
+  }
+  function graph(raw, axis, fixed = null) {
+    const p = validate(raw);
+    check(Number.isInteger(axis) && axis >= 0 && axis < p.variables.length, "横軸の条件を選んでください。");
+    const v = p.variables[axis];
+    const settings = effectiveAdvanced(p);
+    const otherFixed = p.variables.length === 1 || fixed !== null;
+    if (fixed !== null) check(Array.isArray(fixed) && fixed.length === p.variables.length &&
+      p.variables.every((field, i) => i === axis || validValue(field, fixed[i])),
+      "固定条件の値・範囲を確認してください。");
+    const measured = p.runs.flatMap((row, i) => row.status !== "observed" ||
+        !sliceFits(p.variables, row.values, axis, fixed) ? [] :
+      [{ x: row.values[axis], y: row.result, values: row.values, excluded: blocked(p, row.values), index: i + 1 }]);
+    const observed = observations(p);
+    const kind = v.kind === "continuous" && v.step === undefined ? "curve" : "point";
+    const series = [];
+    const forbidden = [];
+    const answer = { variable: v, measured, series, forbidden, kind, status: "pooled",
+      unique: observed.length, threshold: settings.minDistinct };
+    if (!otherFixed) return answer;
+    const values = fixed ? fixed.slice() : [null];
+    function allowed(x) {
+      values[axis] = x;
+      return !blocked(p, values);
+    }
+    const size = gridSize(v);
+    let sampleSeries;
+    if (kind === "point") {
+      const cap = 96;
+      const n = Math.min(cap, size);
+      const indices = [...new Set(Array.from({ length: n }, (_, j) => n === 1 ? 0 : Math.round(j * ((size - 1) / (n - 1)))))];
+      const xs = indices.map(i => gridValue(v, i));
+      sampleSeries = xs.filter(x => {
+        if (allowed(x)) return true;
+        forbidden.push({ x });
+        return false;
+      }).map(x => [x]);
+      answer.sampled = size > cap;
+    } else {
+      // Restrict boundary extraction to rules that can match this exact slice.
+      // A bounded set of regular probes alone could bridge a very thin
+      // excluded interval or miss a small feasible island.
+      const edges = [v.min, v.max];
+      for (const rule of p.rules) {
+        let band = null;
+        const match = rule.every(term => {
+          const field = p.variables[term.index];
+          const x = values[term.index];
+          if (term.index === axis) { band = term; return true; }
+          return field.kind === "categorical" ? x === term.level : x >= term.min && x <= term.max;
+        });
+        if (!match) continue;
+        const lo = band ? band.min : v.min, hi = band ? band.max : v.max;
+        forbidden.push({ lo, hi });
+        edges.push(lo, hi);
+      }
+      edges.sort((a, b) => a - b);
+      const xs = [...new Set(edges)];
+      sampleSeries = [];
+      let lastOpen = null;
+      for (let i = 1; i < xs.length; i++) {
+        const from = xs[i - 1], to = xs[i], span = to - from;
+        const mid = from + span / 2;
+        // Two adjacent representable numbers have no strict midpoint. Test
+        // their endpoints independently; do not drop a sole feasible value.
+        if (mid === from || mid === to) {
+          const endpoints = [from, to].filter(allowed);
+          if (endpoints.length) {
+            if (lastOpen && lastOpen.at(-1) === endpoints[0]) lastOpen.push(...endpoints.slice(1));
+            else { sampleSeries.push(endpoints); lastOpen = endpoints; }
+          } else lastOpen = null;
+          continue;
+        }
+        if (!allowed(mid)) { lastOpen = null; continue; }
+        const count = Math.max(2, Math.ceil(72 * (span / (v.max - v.min))));
+        const part = Array.from({ length: count + 1 }, (_, j) => j === count ? to : from + span * (j / count))
+          .map((x, j) => allowed(x) ? x : j === 0 ? from + span * 1e-7 : j === count ? to - span * 1e-7 : x)
+          .filter(allowed);
+        if (!part.length) continue;
+        if (lastOpen && allowed(from) && lastOpen.at(-1) === part[0]) lastOpen.push(...part.slice(1));
+        else { sampleSeries.push(part); lastOpen = part; }
+      }
+    }
+    if (!sampleSeries.length) { answer.status = "blocked"; return answer; }
+    if (observed.length < settings.minDistinct) { answer.status = "need-data"; return answer; }
+    const model = fit(p, observed);
+    if (!model) { answer.status = "flat"; return answer; }
+    for (const part of sampleSeries) {
+      series.push(part.map(x => {
+        values[axis] = x;
+        const pred = model.predict(encode(p.variables, values));
+        return { x, mean: model.center + model.sign * model.spread * pred.mean, sd: model.spread * pred.deviation };
+      }));
+    }
+    answer.status = "model";
+    return answer;
+  }
+
+  const api = { VERSION, MAX_RUNS, MAX_VARS, MAX_RULES, ADVANCED_DEFAULTS, validate, suggest, blocked, graph };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.Optimizer = api;
 })(globalThis);
