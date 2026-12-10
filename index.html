@@ -7,11 +7,12 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="description" content="試行コストの高い施工・実験の条件を、過去の測定値から一件ずつ提案するブラウザ内ツール。">
   <title>施工・実験の条件探索</title>
-  <link rel="stylesheet" href="styles.css?v=all-runs">
+  <link rel="stylesheet" href="styles.css?v=review-runs">
   <script src="optimizer.js?v=all-runs" defer></script>
-  <script src="plot.js?v=all-runs" defer></script>
+  <script src="progress.js?v=review-runs" defer></script>
+  <script src="plot.js?v=review-runs" defer></script>
   <script src="plot-overview.js" defer></script>
-  <script src="app.js" defer></script>
+  <script src="app.js?v=review-runs" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">本文へ移動</a>
@@ -136,9 +137,15 @@
       <span><i class="chart-key chart-key-forbidden" aria-hidden="true"></i>除外範囲</span></div>
     <p id="plot-note" class="hint" role="status">設定を保存すると表示できます。</p>
     <div id="plot-svg" class="chart"></div>
+    <p class="small" id="plot-point-hint" hidden>実測の点を押すと、試行の条件・結果・メモを確認できます。キーボードでは下の数値表からも開けます。</p>
     <details id="plot-details" hidden>
       <summary>グラフの数値を表で見る</summary>
       <div id="plot-values"></div>
+    </details>
+    <details id="progress-details">
+      <summary>試行の推移・最良値</summary>
+      <p class="hint">横軸は実施日の順ではなく、このアプリへの登録順です。同条件の実測も別の試行として表示し、最良線は有効な実測の単発値を更新します。予測や同条件平均ではありません。</p>
+      <div id="plot-progress" class="chart"></div>
     </details>
     <details id="overview-details">
       <summary>2条件の比較・全体の俯瞰</summary>
@@ -158,6 +165,13 @@
     </div>
   </section>
 </main>
+<dialog id="run-detail" aria-labelledby="run-detail-title">
+  <div class="section-head">
+    <h2 id="run-detail-title">試行の詳細</h2>
+    <button type="button" class="quiet" id="run-detail-close" autofocus>閉じる</button>
+  </div>
+  <div id="run-detail-content"></div>
+</dialog>
 <footer class="wrap"><p>同じ端末とブラウザ内に自動保存します。機密データを共有端末に残さないよう注意してください。</p></footer>
 </body>
 </html>

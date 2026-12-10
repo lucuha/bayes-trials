@@ -2,6 +2,7 @@
   "use strict";
   const O = window.Optimizer;
   const $ = id => document.getElementById(id);
+  let runSelection;
   const NS = "http://www.w3.org/2000/svg";
   const short = x => typeof x !== "number" ? x : Math.abs(x) > 1e6 || (x && Math.abs(x) < 1e-4)
     ? x.toExponential(2) : String(Number(x.toPrecision(5)));
@@ -87,13 +88,21 @@
       th.scope = "col"; row.append(th);
     }
     header.append(row);
-    const append = values => {
+    const snapshot = project;
+    const append = (values, index) => {
       const line = el("tr");
       line.append(...values.map(v => el("td", v)));
+      if (index && runSelection) {
+        const cell = line.firstElementChild, title = cell.textContent;
+        const button = el("button", title, "quiet");
+        button.type = "button";
+        button.addEventListener("click", () => { if (snapshot === project) runSelection([index], button); });
+        cell.replaceChildren(button);
+      }
       body.append(line);
     };
     data.measured.forEach(m => append([`試行 ${m.index}${m.excluded ? "（除外）" : ""}${m.otherSlice ? "（断面外）" : ""}`, m.x, m.y,
-      "—", m.values.map((x, i) => `${project.variables[i].name}＝${x}`).join("、")]));
+      "—", m.values.map((x, i) => `${project.variables[i].name}＝${x}`).join("、")], m.index));
     predictions.forEach(p => append(["モデル", p.x, short(p.mean), short(p.sd), "固定条件の断面"]));
     table.append(header, body);
     outer.append(table); box.replaceChildren(outer);
@@ -104,6 +113,7 @@
     note.textContent = messages[data.status];
     if (data.sampled) note.textContent += " 離散候補が多いため等間隔に抽出して表示しています。";
     if (data.status === "need-data") note.textContent += `（有効な条件 ${data.unique} / ${data.threshold}）`;
+    $("plot-point-hint").hidden = !data.measured.length;
     const outside = data.measured.filter(p => p.otherSlice).length;
     $("plot-other-key").hidden = outside === 0;
     if (outside) note.textContent += ` 四角の${outside}件は固定条件が異なる実測です。青い予測は固定条件で計算しています。`;
@@ -129,7 +139,7 @@
       ? value => bounds.left + spanX * ((levels.indexOf(value) + 0.5) / levels.length)
       : value => bounds.left + spanX * ((value - data.variable.min) / (data.variable.max - data.variable.min));
     const fy = value => bounds.bottom - spanY * ((value - lo) / (hi - lo));
-    const root = svg("svg", { viewBox: `0 0 ${width} ${height}`, role: "img", "aria-labelledby": "plot-svg-title" });
+    const root = svg("svg", { viewBox: `0 0 ${width} ${height}`, role: "group", "aria-labelledby": "plot-svg-title" });
     root.append(svg("title", { id: "plot-svg-title" }, `${data.variable.name}と${project.objective}の実測・予測。数値は下の表でも見られます。`));
     for (let i = 0; i <= 4; i++) {
       const y = lo + (hi - lo) * (i / 4), py = fy(y);
@@ -203,8 +213,14 @@
         svg("circle", { cx: x, cy: y, r: p.indices.length > 1 ? 7 : 5.5,
           class: p.excludedCount === p.indices.length ? "chart-excluded-dot" : p.excludedCount > 0 ? "chart-mixed-dot" : "chart-measured" });
       mark.append(svg("title", {}, `試行 ${p.indices.join("・")}：${p.x} / ${p.y}${p.otherSlice ? "（断面外）" : ""}${p.excludedCount ? `（除外 ${p.excludedCount}件）` : ""}`));
+      if (runSelection) {
+        const snapshot = project;
+        const indices = data.measured.filter(point => point.x === p.x && point.y === p.y).map(point => point.index);
+        const title = `試行 ${indices.join("・")} の詳細`;
+        window.BayesProgress.marker(mark, title, () => { if (snapshot === project) runSelection(indices, mark); });
+      }
       root.append(mark);
-      if (p.indices.length > 1) root.append(svg("text", { x: fx(p.x) + 9, y: fy(p.y) - 7, class: "chart-text" }, `×${p.indices.length}`));
+      if (p.indices.length > 1) root.append(svg("text", { x: fx(p.x) + 9, y: fy(p.y) - 7, class: "chart-text chart-point-count" }, `×${p.indices.length}`));
     }
     host.replaceChildren(root);
   }
@@ -227,6 +243,7 @@
         host.replaceChildren();
         $("plot-values").replaceChildren();
         $("plot-other-key").hidden = true;
+        $("plot-point-hint").hidden = true;
         $("plot-note").textContent = error.message;
       } finally { host.removeAttribute("aria-busy"); }
     }, 35);
@@ -241,6 +258,7 @@
       summaryKey = undefined;
       $("plot-controls").hidden = $("plot-legend").hidden = $("plot-details").hidden = true;
       $("plot-svg").replaceChildren(); $("plot-values").replaceChildren();
+      $("plot-point-hint").hidden = true;
       $("plot-note").textContent = "設定を保存すると表示できます。";
       return;
     }
@@ -264,5 +282,5 @@
     const current = entries[0].contentRect.width < 560;
     if (current !== lastNarrow) { lastNarrow = current; if (project) schedule(); }
   }).observe($("plot-svg"));
-  window.BayesPlot = { update };
+  window.BayesPlot = { update, onRunsSelected(callback) { runSelection = callback; } };
 })();

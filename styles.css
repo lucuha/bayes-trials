@@ -123,3 +123,19 @@ footer { color:var(--muted); padding:.3rem 0 2rem; font-size:.86rem; }
 .chart-key-model { height:2px; background:#105a96; }
 .chart-key-band { background:#64a9e46e; }
 .chart-key-forbidden { background:#8d919e38; }
+
+.chart-progress-best { fill:none; stroke:#105a96; stroke-width:2.5; }
+.progress-summary { font-weight:650; margin-top:.55rem; }
+.progress-table { margin-top:.55rem; }
+.chart-point-action { cursor:pointer; }
+.chart-point-action:focus-visible { outline:none; stroke:#102c64; stroke-width:3; }
+#run-detail { width:min(calc(100% - 1.5rem), 620px); max-height:88vh; overflow:auto; padding:1.1rem;
+  color:var(--ink); border:1px solid var(--line); border-radius:14px; }
+#run-detail::backdrop { background:#112e25a8; }
+.run-detail-item { border-top:1px solid var(--line); margin-top:.65rem; padding-top:.65rem; }
+.run-detail-item dl { display:grid; grid-template-columns: minmax(6rem,35%) 1fr; gap:.25rem .75rem; }
+.run-detail-item dt { font-weight:650; overflow-wrap:anywhere; }
+.run-detail-item dd { margin:0; overflow-wrap:anywhere; }
+.run-detail-item button { margin-top:.45rem; }
+
+.chart-point-count { pointer-events:none; }

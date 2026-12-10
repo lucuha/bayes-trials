@@ -205,19 +205,23 @@
     const table = el("table");
     const thead = el("thead");
     const heads = el("tr");
-    for (const text of ["条件", "結果", "メモ", "操作"]) {
+    for (const text of ["試行", "条件", "結果", "メモ", "操作"]) {
       const head = el("th", text);
       head.scope = "col";
       heads.append(head);
     }
     thead.append(heads);
     const tbody = el("tbody");
+    const shownProject = project;
     for (let i = project.runs.length - 1; i >= 0; i--) {
       const row = project.runs[i];
       const tr = el("tr");
       const value = row.status === "observed" ? display(row.result) : "未測定";
       const muted = O.blocked(project, row.values);
-      tr.append(el("td", descriptions(row.values)), el("td", muted ? `${value}（除外）` : value), el("td", row.note || "—"));
+      const index = el("td");
+      const open = button(`#${i+1} 詳細`, () => { if (shownProject === project) openRunDetail([i+1],open); });
+      index.append(open);
+      tr.append(index, el("td", descriptions(row.values)), el("td", muted ? `${value}（除外）` : value), el("td", row.note || "—"));
       const cell = el("td");
       cell.append(button("転記", () => prefill(row.values, "過去の条件を転記しました。測定値は未入力です。")),
         button("削除", () => {
@@ -273,6 +277,63 @@
       return fields;
     });
   }
+  let progressProject;
+  let detailOpener = null;
+  function openRunDetail(indices, opener) {
+    if (!project) return;
+    const chosen = project;
+    const dialog = $("run-detail"), content = $("run-detail-content");
+    const valid = indices.filter(i => Number.isInteger(i) && i >= 1 && i <= chosen.runs.length);
+    if (!valid.length) return;
+    content.replaceChildren();
+    $("run-detail-title").textContent = valid.length === 1 ? `試行 #${valid[0]}` : `同じ位置の試行（${valid.length}件）`;
+    valid.forEach(i => {
+      const row = chosen.runs[i - 1];
+      const excluded = O.blocked(chosen,row.values);
+      const section = el("section", undefined, "run-detail-item");
+      if (valid.length > 1) section.append(el("h3", `試行 #${i}`));
+      const entries = el("dl");
+      chosen.variables.forEach((v, j) => entries.append(el("dt",v.name),el("dd",String(row.values[j]))));
+      entries.append(el("dt",chosen.objective),el("dd",row.status === "observed" ? String(row.result) : "未測定"));
+      if (row.note) entries.append(el("dt","メモ"),el("dd",row.note));
+      section.append(entries);
+      if (excluded) section.append(el("p", "現在の除外ルールに該当します。", "small"));
+      const retry = button("同じ条件を再測定欄に転記", () => {
+        if (chosen !== project) return dialog.close();
+        const touchedResult = $("result").value !== "" || $("note").value.trim() !== "";
+        const touchedConditions = runFields.some(field => field.value !== "");
+        if ((touchedResult || touchedConditions) &&
+            !window.confirm("試行欄の未保存の条件・測定値・メモを置き換えますか？")) return;
+        detailOpener = null;
+        dialog.close();
+        prefill(row.values, "過去と同じ条件を転記しました。新しく測定して結果を入力してください。");
+      }, "secondary");
+      retry.disabled = excluded || chosen.runs.length >= O.MAX_RUNS;
+      section.append(retry); content.append(section);
+    });
+    detailOpener = opener;
+    if (!dialog.open) dialog.showModal();
+  }
+  $("run-detail-close").addEventListener("click", () => $("run-detail").close());
+  $("run-detail").addEventListener("close", () => {
+    if (detailOpener?.isConnected) detailOpener.focus({ preventScroll: true });
+    detailOpener = null;
+  });
+  function updateProgress() {
+    if (!$("progress-details").open || progressProject === project) return;
+    const snapshot = project;
+    const existingTable = $("plot-progress").querySelector("details");
+    window.BayesProgress.render($("plot-progress"), snapshot, O, (indices, source) => {
+      if (snapshot === project) openRunDetail(indices, source);
+    });
+    if (existingTable?.open) {
+      const refreshedTable = $("plot-progress").querySelector("details");
+      if (refreshedTable) refreshedTable.open = true;
+    }
+    progressProject = snapshot;
+  }
+  $("progress-details").addEventListener("toggle", updateProgress);
+  window.BayesPlot.onRunsSelected(openRunDetail);
   function updateOverview() {
     if (!$("overview-details").open || overviewProject === project) return;
     window.BayesPlotOverview.render($("plot-overview"), project);
@@ -281,6 +342,7 @@
   $("overview-details").addEventListener("toggle", updateOverview);
   function clearSuggestion() {
     window.BayesPlot.update(project);
+    updateProgress();
     updateOverview();
     suggestionEpoch++;
     $("compute").disabled = !project || setupDirty;
