@@ -546,7 +546,7 @@
     return answer;
   }
 
-  const api = { VERSION, MAX_RUNS, MAX_VARS, MAX_RULES, ADVANCED_DEFAULTS, validate, suggest, blocked, graph, logExpectedImprovement: improvement };
+  const api = { VERSION, MAX_RUNS, MAX_VARS, MAX_RULES, ADVANCED_DEFAULTS, validate, suggest, blocked, graph, sliceFits, logExpectedImprovement: improvement };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.Optimizer = api;
 })(globalThis);

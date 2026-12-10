@@ -14,7 +14,7 @@
   let volatile = false;
   let setupDirty = false;
   let suggestionEpoch = 0;
-  let overviewProject;
+  let overviewProject, currentSuggestion, updateOverviewMarker;
 
   function feedback(message, error = false) {
     const box = $("feedback");
@@ -336,13 +336,19 @@
   $("progress-details").addEventListener("toggle", updateProgress);
   window.BayesPlot.onRunsSelected(openRunDetail);
   function updateOverview() {
-    if (!$("overview-details").open || overviewProject === project) return;
-    window.BayesPlotOverview.render($("plot-overview"), project);
+    if (!$("overview-details").open) return;
+    if (overviewProject === project) {
+      updateOverviewMarker?.(currentSuggestion);
+      return;
+    }
+    updateOverviewMarker = window.BayesPlotOverview.render($("plot-overview"), project, currentSuggestion);
     overviewProject = project;
   }
   $("overview-details").addEventListener("toggle", updateOverview);
   function clearSuggestion() {
+    currentSuggestion = null;
     window.BayesPlot.update(project);
+    window.BayesPlot.setSuggestion(null);
     updateProgress();
     updateOverview();
     suggestionEpoch++;
@@ -375,6 +381,9 @@
   function showSuggestion(result) {
     const host = $("recommendation");
     host.replaceChildren();
+    currentSuggestion = result.status === "ok" ? result : null;
+    window.BayesPlot.setSuggestion(currentSuggestion);
+    updateOverview();
     if (result.status !== "ok") {
       host.append(el("p", result.status === "exhausted" ?
         "設定した全候補を確認しました。未実施かつ除外されていない条件がありません。範囲や除外条件を見直すか、手入力で再測定を記録できます。" :

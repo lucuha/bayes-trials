@@ -129,11 +129,22 @@
       <div class="grid" id="plot-fixed" hidden></div>
       <label class="toggle-label" id="plot-all-label" hidden><input type="checkbox" id="plot-all" checked>ほかの条件での実測も重ねる</label>
     </div>
+    <div id="plot-replay" hidden>
+      <p class="hint">試行を登録順に再生します。過去の表示では、実測だけを表示します。</p>
+      <div class="actions">
+        <button type="button" id="plot-play" class="secondary">再生</button>
+        <button type="button" id="plot-live" class="quiet">最新に戻る</button>
+      </div>
+      <label>表示する試行まで <input type="range" id="plot-frame" min="0" max="0" value="0" step="1" aria-describedby="plot-frame-count"></label>
+      <p class="small" id="plot-frame-count"></p>
+    </div>
     <div id="plot-legend" class="chart-legend" hidden><span><i class="chart-key chart-key-measured" aria-hidden="true"></i>実測</span>
+      <span id="plot-latest-key" hidden><i class="chart-key chart-key-latest" aria-hidden="true"></i>直近の実測（表示中）</span>
       <span id="plot-other-key" hidden><i class="chart-key chart-key-other" aria-hidden="true"></i>固定条件と異なる実測</span>
       <span><i class="chart-key chart-key-excluded" aria-hidden="true"></i>除外対象の実測（重なりは ×件数）</span>
-      <span><i class="chart-key chart-key-model" aria-hidden="true"></i>モデル平均</span>
-      <span><i class="chart-key chart-key-band" aria-hidden="true"></i>予測の幅（±1モデル標準偏差）</span>
+      <span id="plot-suggestion-key" hidden><i class="chart-key chart-key-next" aria-hidden="true"></i>次に試す条件（未測定）</span>
+      <span id="plot-model-key"><i class="chart-key chart-key-model" aria-hidden="true"></i>モデル平均</span>
+      <span id="plot-band-key"><i class="chart-key chart-key-band" aria-hidden="true"></i>予測の幅（±1モデル標準偏差）</span>
       <span><i class="chart-key chart-key-forbidden" aria-hidden="true"></i>除外範囲</span></div>
     <p id="plot-note" class="hint" role="status">設定を保存すると表示できます。</p>
     <div id="plot-svg" class="chart"></div>
@@ -149,7 +160,7 @@
     </details>
     <details id="overview-details">
       <summary>2条件の比較・全体の俯瞰</summary>
-      <p class="hint">条件を2軸、実測結果を点の色で表示します。この図には予測値や予測の幅は表示しません。</p>
+      <p class="hint">条件を2軸、実測結果を点の色で表示します。紫のひし形は次に試す条件です。この図には予測値や予測の幅は表示しません。</p>
       <div id="plot-overview"></div>
     </details>
   </section>

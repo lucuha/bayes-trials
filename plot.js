@@ -6,7 +6,8 @@
   const NS = "http://www.w3.org/2000/svg";
   const short = x => typeof x !== "number" ? x : Math.abs(x) > 1e6 || (x && Math.abs(x) < 1e-4)
     ? x.toExponential(2) : String(Number(x.toPrecision(5)));
-  let project = null;
+  let project = null, suggestion = null;
+  let frame = null, playing = false, timer, cached;
   let summaryKey, mode = "all", axis = 0, fixed, epoch = 0;
   function el(tag, title, cls) {
     const node = document.createElement(tag);
@@ -66,7 +67,18 @@
     reset.type = "button";
     reset.disabled = !project.runs.some(row => row.status === "observed" && !O.blocked(project, row.values));
     reset.addEventListener("click", () => { initFixed(); renderControls(); schedule(); });
-    host.append(reset);
+    const match = el("button", "提案条件に合わせる", "quiet");
+    match.type = "button";
+    match.id = "plot-match-suggestion";
+    match.hidden = !suggestion;
+    match.addEventListener("click", () => {
+      if (!suggestion) return;
+      fixed = suggestion.values.slice();
+      renderControls();
+      $("plot-match-suggestion")?.focus();
+      schedule();
+    });
+    host.append(reset, match);
   }
   const messages = {
     pooled: "他の条件が異なる測定も含めて表示しています。横軸の条件だけが結果を変えたとは限りません。予測を見るには固定条件を選んでください。",
@@ -75,10 +87,10 @@
     flat: "測定値の違いを識別できないため、予測線は表示しません。",
     model: "この断面に対するモデル平均と±1標準偏差です。測定値の予測区間・安全範囲ではありません。"
   };
-  function addTable(data) {
+  function addTable(data, next) {
     const box = $("plot-values");
     const predictions = data.series.flat();
-    if (!data.measured.length && !predictions.length) { box.replaceChildren(); return; }
+    if (!data.measured.length && !predictions.length && !next) { box.replaceChildren(); return; }
     const outer = el("div", undefined, "table-scroll");
     outer.tabIndex = 0;
     outer.setAttribute("aria-label", "グラフの値一覧");
@@ -89,8 +101,8 @@
     }
     header.append(row);
     const snapshot = project;
-    const append = (values, index) => {
-      const line = el("tr");
+    const append = (values, index, cls) => {
+      const line = el("tr", undefined, cls);
       line.append(...values.map(v => el("td", v)));
       if (index && runSelection) {
         const cell = line.firstElementChild, title = cell.textContent;
@@ -104,35 +116,61 @@
     data.measured.forEach(m => append([`試行 ${m.index}${m.excluded ? "（除外）" : ""}${m.otherSlice ? "（断面外）" : ""}`, m.x, m.y,
       "—", m.values.map((x, i) => `${project.variables[i].name}＝${x}`).join("、")], m.index));
     predictions.forEach(p => append(["モデル", p.x, short(p.mean), short(p.sd), "固定条件の断面"]));
+    if (next) append([next.label, next.x, next.prediction ? short(next.prediction.mean) + "（予測）" : "—",
+      next.prediction ? short(next.prediction.sd) : "—", next.conditions], null, "chart-next-row");
     table.append(header, body);
     outer.append(table); box.replaceChildren(outer);
   }
-  function draw(data) {
+  function nextPoint() {
+    if (!suggestion) return null;
+    const { values, prediction } = suggestion;
+    const outside = mode === "slice" && !O.sliceFits(project.variables, values, axis, fixed);
+    return { x: values[axis], prediction, outside,
+      label: `次に試す条件（未測定${outside ? "・断面外" : ""}）`,
+      conditions: values.map((x, i) => `${project.variables[i].name}＝${x}`).join("、") };
+  }
+  function draw(data, next, fullData, fullNext, latest) {
     const host = $("plot-svg");
     const note = $("plot-note");
-    note.textContent = messages[data.status];
+    note.textContent = frame === null ? messages[data.status] : "登録順の再生中です。予測と次の提案は、最新の表示に戻ると確認できます。";
+    $("plot-latest-key").hidden = !data.measured.some(p => p.index === latest);
+    $("plot-model-key").hidden = $("plot-band-key").hidden = frame !== null;
     if (data.sampled) note.textContent += " 離散候補が多いため等間隔に抽出して表示しています。";
     if (data.status === "need-data") note.textContent += `（有効な条件 ${data.unique} / ${data.threshold}）`;
     $("plot-point-hint").hidden = !data.measured.length;
     const outside = data.measured.filter(p => p.otherSlice).length;
     $("plot-other-key").hidden = outside === 0;
-    if (outside) note.textContent += ` 四角の${outside}件は固定条件が異なる実測です。青い予測は固定条件で計算しています。`;
+    if (outside) {
+      note.textContent += ` 四角の${outside}件は固定条件が異なる実測です。`;
+      if (frame === null) note.textContent += " 青い予測は固定条件で計算しています。";
+    }
     if (data.status === "model" && data.measured.length === outside)
       note.textContent += " この固定条件と一致する実測はありません。";
-    if (!data.measured.length && !data.series.length) {
+    $("plot-suggestion-key").hidden = !next;
+    if (next) {
+      if (next.outside) note.textContent += " 紫の印は固定条件が異なるため横軸の位置だけを示します。";
+      else if (!next.prediction) note.textContent += " 紫の印は予測値がないため横軸の位置だけを示します。";
+      else note.textContent += " 紫の印の高さは提案条件での予測値で、実測ではありません。";
+    }
+    if (frame === null && !data.measured.length && !data.series.length && !next) {
       note.textContent += " この表示に該当する実測はありません。";
       host.replaceChildren();
       return;
     }
     const ys = [];
-    data.measured.forEach(p => ys.push(p.y));
-    data.series.flat().forEach(p => ys.push(p.mean - p.sd, p.mean + p.sd));
+    fullData.measured.forEach(p => ys.push(p.y));
+    fullData.series.flat().forEach(p => ys.push(p.mean - p.sd, p.mean + p.sd));
+    const predicted = next && !next.outside ? next.prediction : null;
+    if (fullNext?.prediction && !fullNext.outside) ys.push(fullNext.prediction.mean);
+    const hasY = ys.length > 0;
+    if (!hasY) ys.push(0, 1);
+    const axisOnly = next && !predicted;
     let lo = Math.min(...ys), hi = Math.max(...ys);
     const pad = hi === lo ? Math.max(Math.abs(lo) * 0.08, 1e-12) : (hi - lo) * 0.07;
     lo -= pad; hi += pad;
     const narrow = host.clientWidth > 0 && host.clientWidth < 560;
     const width = narrow ? 420 : 720, height = narrow ? 350 : 380;
-    const bounds = { left: narrow ? 69 : 82, right: width - 19, top: 24, bottom: height - 62 };
+    const bounds = { left: narrow ? 69 : 82, right: width - 19, top: fullNext && (!fullNext.prediction || fullNext.outside) ? 52 : 24, bottom: height - 62 };
     const spanX = bounds.right - bounds.left, spanY = bounds.bottom - bounds.top;
     const levels = data.variable.levels;
     const fx = levels
@@ -141,7 +179,7 @@
     const fy = value => bounds.bottom - spanY * ((value - lo) / (hi - lo));
     const root = svg("svg", { viewBox: `0 0 ${width} ${height}`, role: "group", "aria-labelledby": "plot-svg-title" });
     root.append(svg("title", { id: "plot-svg-title" }, `${data.variable.name}と${project.objective}の実測・予測。数値は下の表でも見られます。`));
-    for (let i = 0; i <= 4; i++) {
+    for (let i = 0; hasY && i <= 4; i++) {
       const y = lo + (hi - lo) * (i / 4), py = fy(y);
       root.append(svg("line", { x1: bounds.left, x2: bounds.right, y1: py, y2: py, class: "chart-grid" }),
         svg("text", { x: bounds.left - 6, y: py + 4, "text-anchor": "end", class: "chart-text" }, short(y)));
@@ -220,10 +258,73 @@
         window.BayesProgress.marker(mark, title, () => { if (snapshot === project) runSelection(indices, mark); });
       }
       root.append(mark);
+      if (p.indices.includes(latest)) {
+        const halo = p.otherSlice ? svg("rect", { x:x-8, y:y-8, width:16, height:16, rx:2, class:"chart-latest" }) :
+          svg("circle", { cx:x, cy:y, r:p.indices.length > 1 ? 10 : 8.5, class:"chart-latest" });
+        root.append(halo);
+      }
       if (p.indices.length > 1) root.append(svg("text", { x: fx(p.x) + 9, y: fy(p.y) - 7, class: "chart-text chart-point-count" }, `×${p.indices.length}`));
+    }
+    if (next) {
+      const x = fx(next.x), y = predicted ? fy(predicted.mean) : 33;
+      const r = 9;
+      if (axisOnly) root.append(svg("line", { x1: bounds.left, x2: bounds.right, y1: y, y2: y, class: "chart-next-track" }));
+      const mark = svg("polygon", { points: `${x},${y-r} ${x+r},${y} ${x},${y+r} ${x-r},${y}`, class: "chart-next chart-next-main" });
+      mark.append(svg("title", {}, `${next.label}：${next.conditions}${next.prediction ? ` ／予測 ${short(next.prediction.mean)}` : ""}`));
+      root.append(mark);
     }
     host.replaceChildren(root);
   }
+  function paint() {
+    if (!cached || cached.project !== project || cached.epoch !== epoch) return;
+    const fullData = cached.data, fullNext = nextPoint();
+    const data = frame === null ? fullData : { ...fullData, series:[], sampled:false,
+      measured:fullData.measured.filter(p => p.index <= frame) };
+    const next = frame === null ? fullNext : null;
+    const limit = frame ?? project.runs.length;
+    const latest = project.runs.findLastIndex((r,i) => i < limit && r.status === "observed") + 1;
+    draw(data, next, fullData, fullNext, latest);
+    addTable(data, next);
+  }
+  function renderPlayback() {
+    const count = project?.runs.length ?? 0;
+    $("plot-replay").hidden = count === 0;
+    const slider = $("plot-frame");
+    slider.max = count;
+    slider.value = frame ?? count;
+    const entry = frame && project.runs[frame - 1];
+    const context = entry?.status === "skipped" ? "（未測定）" : "";
+    slider.setAttribute("aria-valuetext", frame === null ? `最新・全${count}件` : `${frame} / ${count} 試行目${context}`);
+    $("plot-frame-count").textContent = frame === null ? `最新・全${count}件` :
+      frame === 0 ? `開始前・全${count}件` : `登録 #${frame} / ${count}${context}`;
+    $("plot-play").textContent = playing ? "一時停止" : frame !== null && frame < count ? "再生を続ける" : "最初から再生";
+    $("plot-live").disabled = frame === null;
+  }
+  function pause() {
+    playing = false;
+    clearTimeout(timer);
+  }
+  function setFrame(value) {
+    frame = value;
+    renderPlayback();
+    paint();
+  }
+  function tick() {
+    if (!playing) return;
+    const next = frame + 1;
+    if (next >= project.runs.length) pause();
+    setFrame(next);
+    if (playing) timer = setTimeout(tick, 650);
+  }
+  $("plot-play").addEventListener("click", () => {
+    if (!project?.runs.length) return;
+    if (playing) { pause(); renderPlayback(); return; }
+    playing = true;
+    setFrame(frame === null || frame >= project.runs.length ? 0 : frame);
+    timer = setTimeout(tick, 650);
+  });
+  $("plot-frame").addEventListener("input", () => { pause(); setFrame(Number($("plot-frame").value)); });
+  $("plot-live").addEventListener("click", () => { pause(); setFrame(null); $("plot-play").focus(); });
   let pending;
   function schedule() {
     const token = ++epoch;
@@ -238,11 +339,12 @@
       if (token !== epoch || !project) return;
       try {
         const data = O.graph(project, axis, mode === "slice" ? fixed : null, $("plot-all").checked);
-        draw(data); addTable(data);
+        cached = { data, project, epoch:token };
+        paint();
       } catch (error) {
         host.replaceChildren();
         $("plot-values").replaceChildren();
-        $("plot-other-key").hidden = true;
+        $("plot-other-key").hidden = $("plot-suggestion-key").hidden = true;
         $("plot-point-hint").hidden = true;
         $("plot-note").textContent = error.message;
       } finally { host.removeAttribute("aria-busy"); }
@@ -250,7 +352,10 @@
   }
   function update(value) {
     if (value === project) return;
+    setSuggestion(null);
+    pause(); frame = null; cached = null;
     project = value;
+    renderPlayback();
     if (!project) {
       ++epoch;
       clearTimeout(pending);
@@ -282,5 +387,17 @@
     const current = entries[0].contentRect.width < 560;
     if (current !== lastNarrow) { lastNarrow = current; if (project) schedule(); }
   }).observe($("plot-svg"));
-  window.BayesPlot = { update, onRunsSelected(callback) { runSelection = callback; } };
+  function setSuggestion(value) {
+    if (suggestion === value) return;
+    suggestion = value;
+    const match = $("plot-match-suggestion");
+    if (match) match.hidden = !value;
+    if (!value) {
+      $("plot-svg").querySelectorAll(".chart-next-main, .chart-next-track").forEach(node => node.remove());
+      $("plot-values").querySelector(".chart-next-row")?.remove();
+      $("plot-suggestion-key").hidden = true;
+    }
+    if (project) paint();
+  }
+  window.BayesPlot = { update, setSuggestion, onRunsSelected(callback) { runSelection = callback; } };
 })();

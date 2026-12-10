@@ -106,7 +106,7 @@ footer { color:var(--muted); padding:.3rem 0 2rem; font-size:.86rem; }
 #plot-overview { display:grid; gap:.65rem; min-width:0; }
 #plot-overview .bo-overview-svg { display:block; width:100%; height:auto; max-height:410px; background:#fbfdfb; border:1px solid var(--line); border-radius:12px; }
 .bo-overview-svg text { font-size:15px; fill:var(--muted); }
-.bo-overview-svg circle { cursor:pointer; }
+.bo-overview-svg circle[role="button"] { cursor:pointer; }
 .bo-overview-svg circle:focus { stroke-width:3; stroke:#101b20; outline:none; }
 .bo-overview-detail { min-height:1.65em; overflow-wrap:anywhere; }
 .bo-overview-key { display:flex; justify-content:space-between; gap:.35rem .9rem; flex-wrap:wrap; }
@@ -139,3 +139,17 @@ footer { color:var(--muted); padding:.3rem 0 2rem; font-size:.86rem; }
 .run-detail-item button { margin-top:.45rem; }
 
 .chart-point-count { pointer-events:none; }
+
+
+.chart-key-next { width:.65rem; height:.65rem; margin-inline:.12rem; background:#7b32b4; transform:rotate(45deg); border-radius:1px; }
+.chart-next-track { stroke:#7b32b4; stroke-width:1; stroke-dasharray:3 4; opacity:.45; }
+.chart-next-label { color:#6c239e; font-weight:650; }
+.chart-next { fill:none; stroke:#7b32b4; stroke-width:3; pointer-events:visibleStroke; }
+.chart-next:focus-visible { stroke:#421365; stroke-width:4; }
+
+
+.chart-key-latest { border:2px solid #06776c; border-radius:50%; background:none; }
+.chart-latest { fill:none; stroke:#06776c; stroke-width:2.2; pointer-events:none; }
+#plot-replay { margin:.7rem 0; }
+#plot-replay label { display:flex; flex-wrap:wrap; gap:.4rem .65rem; align-items:center; }
+#plot-frame { flex:1 1 12rem; width:100%; accent-color:var(--brand); }

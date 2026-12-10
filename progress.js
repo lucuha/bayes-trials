@@ -109,8 +109,9 @@
           "data-run-index": row.index });
         point.append(svg("title", {}, title));
         chart.append(marker(point, title, () => open([row.index], point)));
+        if (row === measured.at(-1)) chart.append(svg("circle", { cx:x, cy:y, r:9, class:"chart-latest" }));
       }
-      container.append(chart, el("p", "橙点：実測　○：除外対象　青い階段線：その時点までの最良実測。未測定に点は描きません。", "small"));
+      container.append(chart, el("p", "橙点：実測　○：除外対象　青緑の外枠：直近の実測　青い階段線：その時点までの最良実測。未測定に点は描きません。", "small"));
     }
     const details = el("details");
     details.append(el("summary", "登録順の数値表を表示"));

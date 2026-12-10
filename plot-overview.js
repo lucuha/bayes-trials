@@ -89,7 +89,7 @@
     const low = Math.min(...values), high = Math.max(...values), pad = (high - low) * .06 || 1;
     return { low: low - pad, high: high + pad, ticks: [low, low + (high - low) / 2, high].map(v => [v, show(v)]) };
   }
-  function renderPlot(host, project, rows, x, y, getXY, names, showExcluded = true) {
+  function renderPlot(host, project, rows, x, y, getXY, names, suggestion, showExcluded = true) {
     const W = 600, H = 370, L = 104, R = 569, T = 20, B = 306;
     const svg = shape("svg", {viewBox: `0 0 ${W} ${H}`, role:"group", "aria-label": "実測条件と結果の散布図", class:"bo-overview-svg"}, host);
     const xp = value => L + (value - x.low) / (x.high - x.low) * (R - L);
@@ -121,12 +121,16 @@
     const details = node("p", "点を選ぶと、元の条件と結果を表示します。", host);
     details.className = "small bo-overview-detail";
     details.setAttribute("aria-live", "polite");
+    const latest = project.runs.findLastIndex(row => row.status === "observed") + 1;
     for (const row of rows.slice().sort((a,b) => Number(b.excluded) - Number(a.excluded) || Number(a.result === best) - Number(b.result === best))) {
       const [u,v] = getXY(row);
       const isBest = !row.excluded && row.result === best;
       const description = `#${row.number}　${row.values.map((value,i) => `${project.variables[i].name}=${value}`).join(" / ")}　→ ${row.result}${row.excluded ? "（除外対象）" : isBest ? "（最良の実測）" : ""}`;
       const marker = shape("circle",{cx:xp(u),cy:yp(v),r:isBest?7:5,fill:row.excluded?"white":color(row.result),stroke:isBest?"#20332b":"#375f50","stroke-width":isBest?2:1,tabindex:0,role:"button","aria-label":description},svg);
       shape("title",{},marker,description);
+      if (row.number === latest) {
+        shape("circle", {cx:xp(u),cy:yp(v),r:10,class:"chart-latest"}, svg);
+      }
       const choose = () => { details.textContent = description; };
       marker.addEventListener("click",choose);
       marker.addEventListener("focus",choose);
@@ -134,22 +138,34 @@
         if (event.key === "Enter" || event.key === " ") { event.preventDefault(); choose(); }
       });
     }
+    if (suggestion) {
+      const [u,v] = getXY(suggestion);
+      const x = xp(u), y = yp(v), r = 10;
+      const description = `次に試す条件（未測定）：${suggestion.values.map((value,i) => `${project.variables[i].name}=${value}`).join(" / ")}`;
+      const marker = shape("polygon", {points:`${x},${y-r} ${x+r},${y} ${x},${y+r} ${x-r},${y}`,
+        class:"chart-next chart-point-action", tabindex:0, role:"button", "aria-label":description}, svg);
+      shape("title",{},marker,description);
+      const choose = () => { details.textContent = description; };
+      marker.addEventListener("click", choose);
+      marker.addEventListener("focus", choose);
+      marker.addEventListener("keydown", event => {
+        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); choose(); }
+      });
+    }
     const key = node("p", null, host);
     key.className = "bo-overview-key small";
-    node("span", hi === lo ? `実測結果：${show(lo)}（すべて同じ）` : `青＝低い ${show(lo)} → 橙＝高い ${show(hi)}`,key);
-    node("span", "太枠＝最良の実測" + (showExcluded ? "　白抜き＝除外対象" : ""),key);
+    if (rows.some(r => r.number === latest)) node("span", "青緑の外枠＝直近の実測",key);
+    if (suggestion) node("span", "◆ 紫＝次に試す条件（未測定）",key).className = "chart-next-label";
+    if (rows.length) node("span", hi === lo ? `実測結果：${show(lo)}（すべて同じ）` : `青＝低い ${show(lo)} → 橙＝高い ${show(hi)}`,key);
+    if (rows.length) node("span", "太枠＝最良の実測" + (showExcluded ? "　白抜き＝除外対象" : ""),key);
   }
-  function render(host, project) {
+  function render(host, project, suggestion = null) {
     host.replaceChildren();
     if (!project || project.variables.length < 2) {
       node("p", "条件が2個以上になると、ここに比較用の散布図を表示できます。", host);
       return;
     }
     const rows = measured(project);
-    if (!rows.length) {
-      node("p", "実測結果を記録すると表示できます。", host);
-      return;
-    }
     const controls = node("div", null, host);
     controls.className = "grid";
     const panel = node("div", null, host);
@@ -176,6 +192,10 @@
       const isPca = mode.value === "pca" && projection;
       X.label.hidden = Y.label.hidden = Boolean(isPca);
       panel.replaceChildren();
+      if (!rows.length && !suggestion) {
+        node("p", "実測結果を記録するか、次の条件を提案すると表示できます。", panel);
+        return;
+      }
       if (isPca) {
         const [a,b] = projection.components;
         const percent = x => `${(x * 100).toFixed(1)}%`;
@@ -185,15 +205,16 @@
         caption.className = "hint";
         const eligible = rows.filter(row => !row.excluded);
         if (eligible.length < rows.length) node("p", "除外対象の実測はこの図に表示しません。", panel).className = "small";
-        renderPlot(panel, project, eligible, componentAxis(eligible,a),componentAxis(eligible,b),
-          row => [a.at(row.values),b.at(row.values)], [`PC1 ${percent(a.share)}`,`PC2 ${percent(b.share)}`], false);
+        const extent = suggestion ? [...eligible, suggestion] : eligible;
+        renderPlot(panel, project, eligible, componentAxis(extent,a),componentAxis(extent,b),
+          row => [a.at(row.values),b.at(row.values)], [`PC1 ${percent(a.share)}`,`PC2 ${percent(b.share)}`], suggestion, false);
       } else {
         const i = Number(X.select.value), j = Number(Y.select.value);
         const a = axis(project.variables[i]), b = axis(project.variables[j]);
         const caption = node("p", `横：${project.variables[i].name} / 縦：${project.variables[j].name} / 色：${project.objective}。${project.variables.length > 2 ? "残りの条件が違う実測も含みます。" : ""}`, panel);
         caption.className = "hint";
         renderPlot(panel, project, rows, a,b, row => [a.at(row.values[i]), b.at(row.values[j])],
-          [project.variables[i].name, project.variables[j].name]);
+          [project.variables[i].name, project.variables[j].name], suggestion);
         if (unavailable) node("p", unavailable, panel).className = "small";
       }
     }
@@ -207,6 +228,11 @@
     });
     mode.addEventListener("change", paint);
     paint();
+    return next => {
+      if (suggestion === next) return;
+      suggestion = next;
+      paint();
+    };
   }
   const api = { pca, render };
   if (typeof module === "object" && module.exports) module.exports = api;
