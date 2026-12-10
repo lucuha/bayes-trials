@@ -6,11 +6,59 @@
   const MAX_VARS = 10;
   const MAX_RULES = 50;
   const KINDS = ["continuous", "integer", "categorical"];
+  const ADVANCED_DEFAULTS = Object.freeze({
+    enabled: false, minDistinct: 4, improvementPct: 1.5, density: "standard"
+  });
+  const DENSITIES = Object.freeze({
+    quick: { probes: 500, attempts: 7500 },
+    standard: { probes: 1100, attempts: 18000 },
+    thorough: { probes: 3000, attempts: 45000 }
+  });
   function check(test, message) { if (!test) throw new Error(message); }
   function str(x) { return typeof x === "string"; }
   function num(x) { return typeof x === "number" && Number.isFinite(x); }
   function obj(x) { return x !== null && typeof x === "object" && !Array.isArray(x); }
   function name(x) { return str(x) && x.trim() === x && x.length > 0 && x.length <= 60; }
+  // Numerical designs can optionally snap to a grid anchored at the lower
+  // limit. A tiny tolerance covers ordinary decimal representation only.
+  function nearGrid(a, b, step) {
+    return Math.abs(a - b) <= Math.min(step * 1e-5,
+      4 * Number.EPSILON * Math.max(Math.abs(a), Math.abs(b), step));
+  }
+  function gridSize(v) {
+    if (v.kind === "categorical") return v.levels.length;
+    const step = v.step ?? (v.kind === "integer" ? 1 : null);
+    if (step === null) return Infinity;
+    const q = (v.max - v.min) / step;
+    if (!Number.isFinite(q)) return Infinity;
+    const nearest = Math.round(q);
+    const gaps = nearGrid(v.min + nearest * step, v.max, step) ? nearest : Math.floor(q);
+    return gaps + 1;
+  }
+  function gridValue(v, index) {
+    if (v.kind === "categorical") return v.levels[index];
+    const step = v.step ?? 1;
+    if (index === 0) return v.min;
+    const x = v.min + index * step;
+    // 0.30000000000000004 should be displayed and saved as 0.3; don't
+    // shorten numbers when the lost precision changes their grid value.
+    if (v.kind === "integer") return x;
+    const decimal = Number(x.toPrecision(15));
+    const y = nearGrid(x, decimal, step) ? decimal : x;
+    return Math.max(v.min, Math.min(v.max, y));
+  }
+  function canonical(v, x) {
+    if (v.step === undefined) return x;
+    const i = Math.round((x - v.min) / v.step);
+    const y = i >= 0 && i < gridSize(v) ? gridValue(v, i) : NaN;
+    return nearGrid(x, y, v.step) ? y : x;
+  }
+  function onGrid(v, x) {
+    if (v.step === undefined) return true;
+    const i = Math.round((x - v.min) / v.step);
+    return i >= 0 && i < gridSize(v) && nearGrid(x, gridValue(v, i), v.step);
+  }
+
   function validValue(v, x) {
     return v.kind === "categorical" ? str(x) && v.levels.includes(x) :
       num(x) && x >= v.min && x <= v.max && (v.kind !== "integer" || Number.isSafeInteger(x));
@@ -21,6 +69,21 @@
       const v = project.variables[term.index], x = values[term.index];
       return v.kind === "categorical" ? x === term.level : x >= term.min && x <= term.max;
     }));
+  }
+  function validateAdvanced(value) {
+    check(obj(value) && typeof value.enabled === "boolean", "詳細設定モードの状態が不正です。");
+    const minDistinct = value.minDistinct ?? ADVANCED_DEFAULTS.minDistinct;
+    const improvementPct = value.improvementPct ?? ADVANCED_DEFAULTS.improvementPct;
+    const density = value.density ?? ADVANCED_DEFAULTS.density;
+    check(Number.isInteger(minDistinct) && minDistinct >= 3 && minDistinct <= 30,
+      "初期探索の実測点数は3〜30の整数にしてください。");
+    check(num(improvementPct) && improvementPct >= 0 && improvementPct <= 100,
+      "改善余裕は0〜100%にしてください。");
+    check(typeof density === "string" && Object.hasOwn(DENSITIES, density), "候補探索の密度が不正です。");
+    return { enabled: value.enabled, minDistinct, improvementPct, density };
+  }
+  function effectiveAdvanced(project) {
+    return project.advanced?.enabled ? project.advanced : ADVANCED_DEFAULTS;
   }
   function validate(raw) {
     check(obj(raw) && raw.version === VERSION, "対応していないデータ形式です。");
@@ -43,7 +106,16 @@
         (v.kind !== "integer" || (Number.isSafeInteger(v.min) && Number.isSafeInteger(v.max) &&
           Number.isSafeInteger(v.max - v.min))),
         `「${v.name}」の入力範囲を確認してください（下限 < 上限、整数は安全な整数範囲内）。`);
-      return { name: v.name, kind: v.kind, min: v.min, max: v.max };
+      const field = { name: v.name, kind: v.kind, min: v.min, max: v.max };
+      if (v.step !== undefined && v.step !== null) {
+        check(num(v.step) && v.step > 0 && v.step <= v.max - v.min &&
+          v.min + v.step > v.min && v.max - v.step < v.max &&
+          (v.kind !== "integer" || Number.isSafeInteger(v.step)),
+          `「${v.name}」の刻み幅は正で、範囲内で表現できる値を指定してください。`);
+        field.step = v.step;
+        check(Number.isSafeInteger(gridSize(field)), `「${v.name}」の刻み幅が細かすぎます。`);
+      }
+      return field;
     });
     check(Array.isArray(raw.rules) && raw.rules.length <= MAX_RULES, `除外ルールは最大${MAX_RULES}件です。`);
     const rules = raw.rules.map(rule => {
@@ -72,9 +144,13 @@
       check(str(row.note) && row.note.length <= 300, "メモは300文字以内です。");
       if (row.status === "observed")
         check(num(row.result) && Math.abs(row.result) <= 1e150, "測定値は有限の数（絶対値が1e150以下）を入力してください。");
-      return { values: row.values.slice(), status: row.status, result: row.status === "observed" ? row.result : null, note: row.note };
+      return { values: row.values.map((x, i) => canonical(variables[i], x)), status: row.status,
+        result: row.status === "observed" ? row.result : null, note: row.note };
     });
-    return { version: VERSION, objective: raw.objective, direction: raw.direction, noise: raw.noise, variables, rules, runs };
+    const result = { version: VERSION, objective: raw.objective, direction: raw.direction,
+      noise: raw.noise, variables, rules, runs };
+    if (Object.hasOwn(raw, "advanced")) result.advanced = validateAdvanced(raw.advanced);
+    return result;
   }
 
   function encode(variables, values) {
@@ -141,7 +217,8 @@
       const A = new Float64Array(n * n);
       for (let i = 0; i < n; i++) {
         const g = observed[i];
-        const variance = g.variance / spread / spread / g.count;
+        const ratio = g.repeatDeviation / spread;
+        const variance = g.count > 1 ? ratio ** 2 / (g.count - 1) / g.count : 0;
         A[i * n + i] = 1 + noise ** 2 / g.count + Math.min(4, Math.max(0, variance)) + 1e-9;
         for (let j = 0; j < i; j++) A[i * n + j] = kernel(distances[i * n + j], ell);
       }
@@ -173,8 +250,8 @@
       t * (-1.821255978 + t * 1.330274429))));
     return z < 0 ? tail : 1 - tail;
   }
-  function improvement(mean, deviation, incumbent) {
-    const gap = mean - incumbent - 0.015;
+  function improvement(mean, deviation, incumbent, margin) {
+    const gap = mean - incumbent - margin;
     if (deviation < 1e-12) return Math.max(0, gap);
     const z = gap / deviation;
     return Math.max(0, gap * normalCdf(z) + deviation * Math.exp(-0.5 * z * z) / Math.sqrt(2 * Math.PI));
@@ -185,41 +262,85 @@
     return r;
   }
   const bases = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29];
-  function rounded(x) { return Number(x.toPrecision(12)); }
+  function aroundBoundary(v, edge) {
+    if (v.kind === "categorical") return [edge];
+    const step = v.step ?? (v.kind === "integer" ? 1 : null);
+    if (step !== null) {
+      const index = Math.floor((edge - v.min) / step);
+      return [-1, 0, 1, 2].map(d => index + d).filter(i => i >= 0 && i < gridSize(v))
+        .map(i => gridValue(v, i));
+    }
+    const delta = Math.max((v.max - v.min) / 1e8, Math.abs(edge) * Number.EPSILON * 8, Number.MIN_VALUE);
+    return [edge - delta, edge, edge + delta].filter(x => x >= v.min && x <= v.max);
+  }
   function sample(v, fraction) {
-    if (v.kind === "categorical") return v.levels[Math.min(v.levels.length - 1, Math.floor(fraction * v.levels.length))];
-    if (v.kind === "integer") return Math.min(v.max, v.min + Math.floor(fraction * (v.max - v.min + 1)));
+    const size = gridSize(v);
+    if (Number.isFinite(size)) {
+      const index = Math.max(0, Math.min(size - 1, Math.floor(fraction * size)));
+      return gridValue(v, index);
+    }
     if (fraction <= 0) return v.min;
     if (fraction >= 1) return v.max;
-    return Math.max(v.min, Math.min(v.max, rounded(v.min + fraction * (v.max - v.min))));
+    return v.min + fraction * (v.max - v.min);
   }
-  function candidates(project, ranked) {
+  function candidates(project, ranked, density) {
     const vars = project.variables;
     const used = new Set(project.runs.map(r => key(r.values)));
     const seen = new Set();
     const output = [];
     function add(values) {
+      if (!values.every((x, i) => validValue(vars[i], x))) return;
+      if (vars.some((v, i) => !onGrid(v, values[i]))) return;
+      values = values.map((x, i) => canonical(vars[i], x));
       const id = key(values);
       if (used.has(id) || seen.has(id) || blocked(project, values)) return;
       seen.add(id);
       output.push(values);
     }
-    const sizes = vars.map(v => v.kind === "integer" ? v.max - v.min + 1 :
-      v.kind === "categorical" ? v.levels.length : Infinity);
+    const sizes = vars.map(gridSize);
     const space = sizes.reduce((a, b) => a * b, 1);
     // Bound worst-case cost (partly discrete spaces are searched approximately).
-    if (space <= 4096) {
+    if (Number.isSafeInteger(space) && space <= 4096) {
       for (let i = 0; i < space; i++) {
         let offset = i;
         add(vars.map((v, j) => {
           const level = offset % sizes[j];
           offset = Math.floor(offset / sizes[j]);
-          return v.kind === "categorical" ? v.levels[level] : v.min + level;
+          return gridValue(v, level);
         }));
       }
       return { rows: output, exact: true };
     }
-    add(vars.map(v => sample(v, 0.5)));
+    const midpoint = vars.map(v => sample(v, 0.5));
+    add(midpoint);
+    // Exclusion boundaries are explicit information. Probe them and their
+    // interval midpoints rather than relying only on a quasi-random cloud.
+    const boundaries = project.rules.flat();
+    const axes = vars.map((v, index) => {
+      if (v.kind === "categorical") return v.levels.slice();
+      const endpoints = [...new Set([v.min, v.max, ...boundaries
+        .filter(t => t.index === index).flatMap(t => [t.min, t.max])])].sort((a, b) => a - b);
+      const proposed = endpoints.flatMap(edge => aroundBoundary(v, edge));
+      for (let j = 1; j < endpoints.length; j++) {
+        const mid = endpoints[j - 1] + (endpoints[j] - endpoints[j - 1]) / 2;
+        if (Number.isFinite(gridSize(v))) proposed.push(...aroundBoundary(v, mid));
+        else proposed.push(mid);
+      }
+      return [...new Set([midpoint[index], ...proposed])];
+    });
+    const intersections = axes.reduce((n, axis) => n * axis.length, 1);
+    if (intersections <= 4096) {
+      for (let i = 0; i < intersections; i++) {
+        let offset = i;
+        add(axes.map(axis => { const value = axis[offset % axis.length]; offset = Math.floor(offset / axis.length); return value; }));
+      }
+    } else {
+      for (let j = 0; j < axes.length; j++) for (const value of axes[j]) {
+        const point = midpoint.slice();
+        point[j] = value;
+        add(point);
+      }
+    }
     for (let j = 0; j < vars.length; j++)
       for (const t of [0, 1]) add(vars.map((v, k) => sample(v, j === k ? t : 0.5)));
     for (const row of ranked.slice(0, 4)) {
@@ -238,29 +359,38 @@
       }
     }
     // Keep enough global proposals when some subspaces are excluded.
-    const target = 1500;
-    for (let i = 1; i <= 18000 && output.length < target; i++)
+    const { probes, attempts } = DENSITIES[density];
+    const target = output.length + probes;
+    for (let i = 1; i <= attempts && output.length < target; i++)
       add(vars.map((v, j) => sample(v, halton(i, bases[j]))));
     return { rows: output, exact: false };
   }
 
   function suggest(raw) {
     const project = validate(raw);
+    const settings = effectiveAdvanced(project);
     const groups = new Map();
     for (const row of project.runs) if (row.status === "observed" && !blocked(project, row.values)) {
       const id = key(row.values);
-      if (!groups.has(id)) groups.set(id, { values: row.values, count: 0, mean: 0, m2: 0 });
-      const g = groups.get(id);
-      const dx = row.result - g.mean;
-      g.mean += dx / ++g.count;
-      g.m2 += dx * (row.result - g.mean);
+      if (!groups.has(id)) groups.set(id, { values: row.values, samples: [] });
+      groups.get(id).samples.push(row.result);
     }
     const sign = project.direction === "max" ? 1 : -1;
-    const observed = [...groups.values()].map(g => ({ ...g, variance: g.count > 1 ? g.m2 / (g.count - 1) : 0 }));
+    const observed = [...groups.values()].map(({ values, samples }) => {
+      const count = samples.length;
+      const mean = samples.reduce((sum, y) => sum + y / count, 0);
+      const scale = Math.max(...samples.map(y => Math.abs(y - mean)));
+      const repeatDeviation = scale > 0 ? scale * Math.sqrt(samples.reduce((sum, y) =>
+        sum + ((y - mean) / scale) ** 2, 0)) : 0;
+      return { values, count, mean, repeatDeviation };
+    });
     const ranked = observed.slice().sort((a, b) => sign * (b.mean - a.mean));
-    const { rows, exact } = candidates(project, ranked);
+    const { rows, exact } = candidates(project, ranked, settings.density);
     if (!rows.length) return { status: exact ? "exhausted" : "no-candidate", unique: observed.length };
-    const model = observed.length >= 4 ? fit(project, observed) : null;
+    // Tiny feasible grids can be exhausted before reaching this threshold;
+    // until then coverage is preferable to pretending a fitted GP exists.
+    const threshold = settings.minDistinct;
+    const model = observed.length >= threshold ? fit(project, observed) : null;
     const tried = project.runs.map(row => encode(project.variables, row.values));
     let chosen;
     if (!model) {
@@ -272,20 +402,20 @@
           1 - distance2(project.variables, middle, code);
         if (score > best) { best = score; chosen = values; }
       }
-      return { status: "ok", method: observed.length < 4 ? "seed" : "flat", values: chosen,
+      return { status: "ok", method: observed.length < threshold ? "seed" : "flat", values: chosen,
         prediction: null, unique: observed.length, best: ranked[0] || null };
     }
     let bestScore = -1, prediction;
     for (const values of rows) {
       const pred = model.predict(encode(project.variables, values));
-      const score = improvement(pred.mean, pred.deviation, model.incumbent);
+      const score = improvement(pred.mean, pred.deviation, model.incumbent, settings.improvementPct / 100);
       if (score > bestScore) { bestScore = score; chosen = values; prediction = pred; }
     }
     return { status: "ok", method: "gp", values: chosen, unique: observed.length, best: ranked[0] || null,
       prediction: { mean: model.center + model.sign * model.spread * prediction.mean, sd: model.spread * prediction.deviation } };
   }
 
-  const api = { VERSION, MAX_RUNS, MAX_VARS, MAX_RULES, validate, suggest, blocked };
+  const api = { VERSION, MAX_RUNS, MAX_VARS, MAX_RULES, ADVANCED_DEFAULTS, validate, suggest, blocked };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.Optimizer = api;
 })(globalThis);

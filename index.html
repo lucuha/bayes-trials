@@ -42,8 +42,30 @@
         <label>同じ条件で測り直すと？<select id="noise" aria-describedby="noise-note"><option value="low">小</option><option value="medium" selected>中（推奨の初期値）</option><option value="high">大</option></select></label>
       </div>
       <p class="hint" id="noise-note">同条件での測定値がどの程度ばらつくか選びます。分からなければ「中」のままで始めてください。</p>
-      <p class="hint">変数の例：連続値＝配合率、整数＝工程の回数、選択肢＝材料種。既存の記録がある場合、条件の順序・種類は固定です。</p>
+      <p class="hint">変数の例：連続値＝配合率、整数＝工程の回数、選択肢＝材料種。機器が 0.5 刻みなら、数値条件の刻み幅に 0.5 を指定します。提案は下限からその間隔で並ぶ点に限り、上限が刻みに合わなければ上限の点は出ません。過去の実測は刻み外でも記録できます。</p>
+      <p id="setup-lock" class="small"></p>
+      <p id="setup-pending" class="small" aria-live="polite"></p>
       <div id="variables" class="variable-list"></div>
+      <details id="advanced-details">
+        <summary>詳細設定モード <span class="badge" id="advanced-indicator">自動</span></summary>
+        <label class="toggle-label"><input id="advanced-enabled" type="checkbox">提案の計算方法を手動で調整</label>
+        <p class="hint">選ばなくてもそのまま使えます。「設定を保存」で反映します。解除して保存すると自動の値で計算します。保存済みの手動設定は、次に有効にするときのために保持します。</p>
+        <fieldset id="advanced-fields" disabled>
+          <legend>提案の計算設定</legend>
+          <div class="grid">
+            <label>予測を始める実測点数<input id="advanced-min" type="number" min="3" max="30" step="1" required
+              aria-describedby="advanced-min-help" value="4">
+              <span class="small" id="advanced-min-help">異なる条件の件数（3〜30、初期値4）。多いほど、まず範囲を広く試します。</span></label>
+            <label>期待改善の余裕（%）<input id="advanced-margin" type="number" min="0" max="100" step="any" required
+              aria-describedby="advanced-margin-help" value="1.5">
+              <span class="small" id="advanced-margin-help">実測結果のばらつき（標準偏差）に対する割合。初期値1.5%。大きくすると小幅改善より、大きな改善の可能性を重視します。</span></label>
+            <label>候補探索の密度<select id="advanced-density" aria-describedby="advanced-density-help">
+              <option value="quick">速い</option><option value="standard" selected>標準（初期値）</option><option value="thorough">高密度</option></select>
+              <span class="small" id="advanced-density-help">近似探索のときだけ変更。高密度では追加の候補を調べるため、計算時間が延びます。</span></label>
+          </div>
+          <button type="button" class="quiet" id="advanced-defaults">手動の値を初期値に戻す</button>
+        </fieldset>
+      </details>
       <div class="actions">
         <button type="button" class="secondary" id="add-variable">＋ 条件を追加</button>
         <button type="submit" id="save">設定を保存</button>
@@ -86,14 +108,14 @@
     <div class="recommendation" id="recommendation" aria-live="polite" tabindex="-1"><p>設定を保存すると、候補を計算できます。</p></div>
     <details>
       <summary>提案の計算方法と限界</summary>
-      <p>異なる条件で得た測定が4点未満、または測定値の差を区別できないときは、すでに試した点から離れた条件を提案します。初回は範囲中央付近です。</p>
+      <p>異なる条件で得た測定が自動設定では4点未満（詳細設定で変更可）、または測定値の差を区別できないときは、すでに試した点から離れた条件を提案します。初回は範囲中央付近です。</p>
       <p>続いてガウス過程（Matérn 5/2）で結果と不確かさを推定し、期待改善量が高い点を探索します。同じ条件の測定は平均とばらつきを用います。予測の「±」はモデル上の標準偏差で、次の測定値の保証区間ではありません。</p>
       <p>条件数が多い場合や除外条件が複雑な場合は、候補を近似探索します。提案が最適とは限らず、入力していない禁止条件や現場の制約は判断できません。</p>
     </details>
   </section>
   <section class="card backup" aria-labelledby="backup-title">
     <div><p class="tag">データ管理</p><h2 id="backup-title">バックアップ</h2></div>
-    <p class="hint">ブラウザのデータを削除したり、別端末・別URLで開いたりすると自動では引き継がれません。JSONを保存してください。</p>
+    <p class="hint">ブラウザのデータを削除したり、別端末・別ブラウザ・別の配信元で開いたりすると自動では引き継がれません。JSONを保存してください。</p>
     <div class="actions">
       <button type="button" class="secondary" id="export">JSONを書き出す</button>
       <button type="button" class="secondary" id="import">JSONを読み込む</button>

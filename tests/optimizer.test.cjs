@@ -85,3 +85,98 @@ test("mixed conditions remain valid and new, with large and tiny finite measured
     A.ok(!p.runs.some(row=>JSON.stringify(row.values)===JSON.stringify(s.values)));
   }
 });
+test("v1 backups without steps retain shape and historic off-grid observations survive", () => {
+  const past = project([v("x","continuous",0,1)], [obs([0.4],3)]);
+  A.deepEqual(O.validate(JSON.parse(JSON.stringify(past))), past);
+  const next = { ...past, variables:[{...past.variables[0],step:0.3 }] };
+  const resolved = O.validate(JSON.parse(JSON.stringify(next)));
+  A.equal(resolved.runs[0].values[0],0.4);
+  A.equal(resolved.variables[0].step,0.3);
+  A.ok([0,0.3,0.6,0.9].includes(O.suggest(resolved).values[0]));
+  A.throws(()=>O.validate({ ...past, variables:[{...past.variables[0],step:1e-20}] }));
+});
+test("decimal grids are anchored to min, endpoints and duplicate measures canonicalize", () => {
+  const variable={...v("x","continuous",0.1,0.94),step:0.2};
+  const p=project([variable], [obs([0.30000000000000004],2),obs([0.3],4),obs([0.1],4),
+    skip([0.5]),skip([0.7])]);
+  const outcome=O.suggest(p);
+  A.deepEqual(outcome.values,[0.9]);
+  A.equal(outcome.unique,2);
+  A.equal(outcome.best.count,2);
+  A.equal(outcome.best.mean,3);
+  A.equal(O.suggest({...p,runs:[...p.runs,skip([0.9])]}).status,"exhausted");
+  const exact=project([{...v("x","continuous",0,0.3),step:0.1}], [skip([0]),skip([0.1]),skip([0.2])]);
+  A.deepEqual(O.suggest(exact).values,[0.3]);
+});
+test("large integer designs with step cannot select candidates between units", () => {
+  const vari={...v("integer","integer",-17,49000),step:11};
+  const p=project([vari],[-17,104,1184,7892,19816].map(x=>obs([x],x*x+10)));
+  const s=O.suggest(p);
+  A.equal(s.method,"gp");
+  A.equal((s.values[0]+17)%11,0);
+  A.ok(s.values[0]<=49000);
+  A.throws(()=>O.validate({...p,variables:[{...vari,step:0.5}]}));
+});
+test("narrow rectangles at two exclusion boundaries are found despite sampling sparsity", () => {
+  const p=project([v("a","continuous",0,1),v("b","continuous",0,1)],[],{
+    rules: [[{index:0,min:0,max:0.31234567801}],[{index:0,min:0.312345678011,max:1}],
+      [{index:1,min:0,max:0.92345678901}],[{index:1,min:0.923456789011,max:1}]]
+  });
+  const s=O.suggest(p);
+  A.equal(s.status,"ok");
+  A.equal(O.blocked(p,s.values),false);
+  A.ok(s.values[0]>0.31234567801 && s.values[0]<0.312345678011 &&
+       s.values[1]>0.92345678901 && s.values[1]<0.923456789011);
+});
+test("repeat noise has the same meaning after objective unit changes", () => {
+  const v1=[v("x","continuous",0,8)], data=[[0,13],[2,4],[2,16],[4,7],[6,7],[8,15]];
+  const a=O.suggest(project(v1,data.map(([x,y])=>obs([x],y))));
+  for(const k of [1e-145,1e140]) {
+    const b=O.suggest(project(v1,data.map(([x,y])=>obs([x],y*k))));
+    A.deepEqual(a.values,b.values);
+    A.ok(Math.abs(a.prediction.sd-b.prediction.sd/k)<1e-12);
+  }
+});
+test("grid samples retain every safe integer digit even with a large offset", () => {
+  const lo=9007199254740901;
+  const vari={...v("wide","integer",lo,lo+7),step:2};
+  const p=project([vari],[skip([lo]),skip([lo+2]),skip([lo+4])]);
+  A.deepEqual(O.suggest(p).values,[lo+6]);
+  A.equal(O.validate(project([v("large","continuous",-1e307,1e307)])).variables[0].step,undefined);
+  A.throws(()=>O.validate(project([{...v("large","continuous",-1e307,1e307),step:1e289}])));
+});
+test("default and disabled advanced modes produce exactly the automatic suggestion", () => {
+  const vars=[v("x","continuous",0,10)];
+  const p=project(vars,[12,10,15,5,26,25].map((y,i)=>obs([i*2],y)));
+  const expected=O.suggest(p);
+  A.deepEqual(O.suggest({...p,advanced:{enabled:true}}),expected);
+  A.deepEqual(O.suggest({...p,advanced:{...O.ADVANCED_DEFAULTS,enabled:true}}),expected);
+  A.deepEqual(O.suggest({...p,advanced:{enabled:false,minDistinct:30,improvementPct:100,density:"thorough"}}),expected);
+  A.equal(Object.hasOwn(O.validate(p),"advanced"),false);
+});
+test("min distinct observations, improvement margin and search density each affect intended decisions", () => {
+  const d = [12,10,15,5,26,25];
+  const p=project([v("x","continuous",0,10)],d.map((y,i)=>obs([i*2],y)));
+  const p2={...p,runs:[...p.runs,obs([2],10),skip([3])]};
+  const later=O.suggest({...p2,advanced:{enabled:true,minDistinct:7}});
+  A.equal(later.method,"seed"); A.equal(later.unique,6);
+  A.equal(O.suggest({...p2,advanced:{enabled:true,minDistinct:6}}).method,"gp");
+  const more=O.suggest({...p,advanced:{enabled:true,improvementPct:100}});
+  A.notDeepEqual(more.values,O.suggest(p).values);
+  A.notDeepEqual(O.suggest({...p,advanced:{enabled:true,density:"quick"}}).values,
+    O.suggest({...p,advanced:{enabled:true,density:"thorough"}}).values);
+  const discrete=project([v("n","integer",0,9)], d.map((y,i)=>obs([i],y)));
+  A.deepEqual(O.suggest({...discrete,advanced:{enabled:true,density:"thorough"}}),O.suggest(discrete));
+});
+test("advanced v1 backups normalize approved fields and reject invalid types or values", () => {
+  const base=project([v("x","integer",1,10)]);
+  const draft={...base,advanced:{enabled:true,minDistinct:3,improvementPct:12.25,density:"quick",unrecognized:"ignored"}};
+  const parsed=O.validate(JSON.parse(JSON.stringify(draft)));
+  A.deepEqual(parsed.advanced,{enabled:true,minDistinct:3,improvementPct:12.25,density:"quick"});
+  A.deepEqual(O.validate(JSON.parse(JSON.stringify(parsed))),parsed);
+  for(const entry of [null, false, {}, {enabled:"true"}, {enabled:true,minDistinct:31}, {enabled:true,minDistinct:3.5},
+    {enabled:true,minDistinct:2}, {enabled:true,improvementPct:-1}, {enabled:false,improvementPct:100.01},
+    {enabled:true,improvementPct:"1.5"}, {enabled:true,density:"__proto__"}, {enabled:true,density:["quick"]}])
+    A.throws(()=>O.validate({...base,advanced:entry}));
+  A.deepEqual(O.validate({...base,advanced:{enabled:false}}).advanced,O.ADVANCED_DEFAULTS);
+});
