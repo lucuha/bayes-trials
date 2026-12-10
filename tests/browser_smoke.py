@@ -1,0 +1,99 @@
+"""Optional real-browser smoke test (Python playwright and Chromium)."""
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import os
+import threading
+from playwright.sync_api import sync_playwright, expect
+
+ROOT = Path(__file__).resolve().parents[1]
+
+class Handler(SimpleHTTPRequestHandler):
+    def log_message(self, format_, *args):
+        pass
+
+# Exercise project-root links exactly as they behave under /bayes-koji/.
+server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory=ROOT.parent))
+threading.Thread(target=server.serve_forever, daemon=True).start()
+base = f"http://127.0.0.1:{server.server_port}/{ROOT.name}/"
+try:
+    with sync_playwright() as pw:
+        executable = os.environ.get("CHROMIUM")
+        browser = pw.chromium.launch(executable_path=executable, args=["--no-sandbox"])
+        page = browser.new_page(viewport={"width": 390, "height": 844}, accept_downloads=True)
+        errors, outbound = [], []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.on("request", lambda request: outbound.append(request.url) if not request.url.startswith(base) else None)
+        page.goto(base)
+        assert page.evaluate("document.documentElement.scrollWidth") == 390
+        expect(page.get_by_role("heading", name="施工・実験の条件探索")).to_be_visible()
+        page.locator("#objective").fill("作業時間（分）")
+        page.locator("#variables .variable").nth(0).get_by_text("名前・単位").locator("input").fill("供給量")
+        page.locator("#variables .variable").nth(0).get_by_text("上限").locator("input").fill("10")
+        page.get_by_role("button", name="条件を追加").click()
+        row = page.locator("#variables .variable").nth(1)
+        row.get_by_text("名前・単位").locator("input").fill("種類")
+        row.locator("select").select_option("categorical")
+        row.get_by_text("選択肢（半角カンマで区切る）").locator("input").fill("A, B")
+        page.locator("#save").click()
+        expect(page.locator("#feedback")).to_contain_text("探索範囲を保存")
+        page.locator("#rules-details summary").click()
+        cat_rule = page.locator("#rule-fields .rule-field").nth(1)
+        cat_rule.get_by_role("checkbox").check()
+        cat_rule.locator("select").select_option("B")
+        page.get_by_role("button", name="除外ルールを追加").click()
+        expect(page.locator("#rules")).to_contain_text("種類：B")
+        page.locator("#compute").click()
+        expect(page.locator("#recommendation")).to_contain_text("初期探索")
+        assert "B" not in page.locator("#recommendation dl").inner_text()
+        page.get_by_role("button", name="条件を記録欄に転記").click()
+        expect(page.locator("#run-fields select")).to_have_value("A")
+        page.locator("#result").fill("6")
+        page.locator("#note").fill("実際の測定 1")
+        page.locator("#save-run").click()
+        expect(page.locator("#run-count")).to_contain_text("1 / 120件")
+        # Manual past runs and a skipped run, not a fabricated objective.
+        for x, y in [(0, 15), (2, 9), (10, 30)]:
+            page.locator("#run-fields input").fill(str(x))
+            page.locator("#result").fill(str(y))
+            page.locator("#save-run").click()
+        page.locator("#run-fields input").fill("4")
+        page.locator("#run-status").select_option("skipped")
+        expect(page.locator("#result")).to_be_hidden()
+        page.locator("#save-run").click()
+        expect(page.locator("#history")).to_contain_text("未測定")
+        page.locator("#compute").click()
+        expect(page.locator("#recommendation")).to_contain_text("期待改善量")
+        expect(page.locator("#recommendation")).to_contain_text("モデル上の標準偏差")
+        expect(page.locator("#recommendation")).to_contain_text("異なる条件：4件")
+        with page.expect_download() as download_info:
+            page.locator("#export").click()
+        downloaded = download_info.value
+        assert downloaded.suggested_filename.endswith(".json")
+        backup = Path(downloaded.path()).read_bytes()
+        data = json.loads(backup)
+        assert len(data["runs"]) == 5 and data["runs"][-1]["result"] is None
+        page.reload()
+        expect(page.locator("#run-count")).to_contain_text("5 / 120件")
+        page.locator("#import-file").set_input_files({"name": "bad.json", "mimeType": "application/json", "buffer": b'{"version":99}'})
+        expect(page.locator("#feedback")).to_contain_text("読み込めません")
+        expect(page.locator("#run-count")).to_contain_text("5 / 120件")
+        page.once("dialog", lambda dialog: dialog.dismiss())
+        page.locator("#example").click()
+        expect(page.locator("#run-count")).to_contain_text("5 / 120件")
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.locator("#example").click()
+        expect(page.locator("#run-count")).to_contain_text("4 / 120件")
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.locator("#import-file").set_input_files({"name": "backup.json", "mimeType": "application/json", "buffer": backup})
+        expect(page.locator("#feedback")).to_contain_text("バックアップを読み込み")
+        expect(page.locator("#objective")).to_have_value("作業時間（分）")
+        expect(page.locator("#run-count")).to_contain_text("5 / 120件")
+        assert page.evaluate("document.documentElement.scrollWidth") == 390
+        assert not errors, errors
+        assert not outbound, outbound
+        browser.close()
+finally:
+    server.shutdown()
+print("PASS: Chromium mobile project-subpath, manual setup, rule, past runs, skip, GP, JSON/reload, replacement confirmation, no outbound requests")

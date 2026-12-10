@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="description" content="試行コストの高い施工・実験の条件を、過去の測定値から一件ずつ提案するブラウザ内ツール。">
+  <title>施工・実験の条件探索</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="optimizer.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">本文へ移動</a>
+<header class="hero">
+  <div class="wrap hero-inner">
+    <div>
+      <p class="tag">実験計画ツール</p>
+      <h1>施工・実験の条件探索</h1>
+      <p class="lead">少ない試行から、次にどの条件を測るか考える。目的と実行可能な範囲を設定し、測った値を1件ずつ記録します。</p>
+    </div>
+    <div class="privacy"><span aria-hidden="true">●</span> 条件・結果はこのブラウザ内のみ</div>
+  </div>
+</header>
+<main class="wrap" id="main">
+  <p class="caution"><strong>実施前に必ず確認:</strong> 出力は実験候補で、施工条件の承認や安全性の判定ではありません。規格、設備上限、施工要領などの実行条件を先に確認し、禁止条件は除外してください。</p>
+  <p class="feedback" id="feedback" role="status" aria-live="polite"></p>
+  <nav class="flow" aria-label="進め方">
+    <a href="#setup">01 <span>探索範囲を設定</span></a>
+    <a href="#record">02 <span>結果を記録</span></a>
+    <a href="#suggest">03 <span>次の条件を提案</span></a>
+  </nav>
+
+  <section class="card" id="setup" aria-labelledby="setup-title">
+    <div class="section-head"><div><p class="tag">STEP 01</p><h2 id="setup-title">探索範囲を設定</h2></div></div>
+    <p class="hint">目的は1つに絞ります。測定値は単位・計測方法を揃え、下限・上限は実行可能な範囲を入力してください。</p>
+    <form id="setup-form">
+      <div class="grid config">
+        <label>目的の名前・単位<input id="objective" maxlength="60" placeholder="例：作業時間（分）" required></label>
+        <label>目指す方向<select id="direction"><option value="min">小さくする（最小化）</option><option value="max">大きくする（最大化）</option></select></label>
+        <label>同じ条件で測り直すと？<select id="noise" aria-describedby="noise-note"><option value="low">小</option><option value="medium" selected>中（推奨の初期値）</option><option value="high">大</option></select></label>
+      </div>
+      <p class="hint" id="noise-note">同条件での測定値がどの程度ばらつくか選びます。分からなければ「中」のままで始めてください。</p>
+      <p class="hint">変数の例：連続値＝配合率、整数＝工程の回数、選択肢＝材料種。既存の記録がある場合、条件の順序・種類は固定です。</p>
+      <div id="variables" class="variable-list"></div>
+      <div class="actions">
+        <button type="button" class="secondary" id="add-variable">＋ 条件を追加</button>
+        <button type="submit" id="save">設定を保存</button>
+      </div>
+    </form>
+    <details id="rules-details">
+      <summary>任意: 実行できない組合せを除外する</summary>
+      <p class="hint">1つの除外ルール内の条件はすべて一致すると除外します。複数のルールはどれか1つに一致すれば除外します。数値範囲は端の値も含みます。保存済みの変数で設定してください。</p>
+      <div id="rules"></div>
+      <form id="rule-form">
+        <div id="rule-fields"></div>
+        <button type="submit" class="secondary">除外ルールを追加</button>
+      </form>
+    </details>
+  </section>
+
+  <section class="card" id="record" aria-labelledby="record-title">
+    <div class="section-head"><div><p class="tag">STEP 02</p><h2 id="record-title">試行結果を記録</h2></div></div>
+    <p class="hint">過去の試験も追加できます。同じ条件の再測定も入力できます。未測定や実施できなかった試行に、仮の数値を入れないでください。</p>
+    <form id="run-form">
+      <div id="run-fields" class="grid"></div>
+      <div class="grid">
+        <label>試行の状態<select id="run-status"><option value="observed">測定済み</option><option value="skipped">未測定・実施できなかった</option></select></label>
+        <label id="result-label"><span id="result-title">測定値</span><input id="result" type="number" step="any" placeholder="実際に測った値" required></label>
+        <label class="full">メモ（任意）<input id="note" maxlength="300" placeholder="例：変更理由、測定方法、試行を見送った理由"></label>
+      </div>
+      <p id="prefill" class="small" aria-live="polite"></p>
+      <button id="save-run" type="submit">試行を追加</button>
+    </form>
+    <div class="records">
+      <h3>記録 <span class="badge" id="run-count">0件</span></h3>
+      <div id="history"></div>
+    </div>
+  </section>
+
+  <section class="card" id="suggest" aria-labelledby="suggest-title">
+    <div class="section-head"><div><p class="tag">STEP 03</p><h2 id="suggest-title">次に試す条件</h2></div>
+    <button id="compute" type="button">候補を提案</button></div>
+    <p class="hint">条件は自動で実施されません。提案を記録欄に転記し、安全を確認して実行した後で測定値を記録してください。</p>
+    <div class="recommendation" id="recommendation" aria-live="polite" tabindex="-1"><p>設定を保存すると、候補を計算できます。</p></div>
+    <details>
+      <summary>提案の計算方法と限界</summary>
+      <p>異なる条件で得た測定が4点未満、または測定値の差を区別できないときは、すでに試した点から離れた条件を提案します。初回は範囲中央付近です。</p>
+      <p>続いてガウス過程（Matérn 5/2）で結果と不確かさを推定し、期待改善量が高い点を探索します。同じ条件の測定は平均とばらつきを用います。予測の「±」はモデル上の標準偏差で、次の測定値の保証区間ではありません。</p>
+      <p>条件数が多い場合や除外条件が複雑な場合は、候補を近似探索します。提案が最適とは限らず、入力していない禁止条件や現場の制約は判断できません。</p>
+    </details>
+  </section>
+  <section class="card backup" aria-labelledby="backup-title">
+    <div><p class="tag">データ管理</p><h2 id="backup-title">バックアップ</h2></div>
+    <p class="hint">ブラウザのデータを削除したり、別端末・別URLで開いたりすると自動では引き継がれません。JSONを保存してください。</p>
+    <div class="actions">
+      <button type="button" class="secondary" id="export">JSONを書き出す</button>
+      <button type="button" class="secondary" id="import">JSONを読み込む</button>
+      <input type="file" id="import-file" accept=".json,application/json" hidden>
+      <button type="button" class="quiet" id="example">例を読み込む</button>
+      <button type="button" class="quiet danger" id="reset">記録を初期化</button>
+    </div>
+  </section>
+</main>
+<footer class="wrap"><p>同じ端末とブラウザ内に自動保存します。機密データを共有端末に残さないよう注意してください。</p></footer>
+</body>
+</html>

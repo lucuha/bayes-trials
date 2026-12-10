@@ -1,0 +1,4 @@
+.browsers/
+browser-install.log
+__pycache__/
+*.pyc
