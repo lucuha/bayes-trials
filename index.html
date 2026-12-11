@@ -7,12 +7,12 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="description" content="時間や費用がかかる試行で、過去の測定値から次に試す条件を提案するブラウザ内ツール。">
   <title>試行条件のベイズ最適化</title>
-  <link rel="stylesheet" href="styles.css?v=manual-prediction">
-  <script src="optimizer.js?v=manual-prediction" defer></script>
+  <link rel="stylesheet" href="styles.css?v=dashboard">
+  <script src="optimizer.js?v=constraint-slices" defer></script>
   <script src="progress.js?v=review-runs" defer></script>
-  <script src="plot.js?v=replay-band" defer></script>
+  <script src="plot.js?v=constraint-slices" defer></script>
   <script src="plot-overview.js" defer></script>
-  <script src="app.js?v=manual-prediction" defer></script>
+  <script src="app.js?v=dashboard" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">本文へ移動</a>
@@ -21,19 +21,33 @@
     <div>
       <p class="tag">実験計画ツール</p>
       <h1>試行条件のベイズ最適化</h1>
-      <p class="lead">少ない試行から、次にどの条件を測るか考える。目的と実行可能な範囲を設定し、測った値を1件ずつ記録します。</p>
+      <p class="lead">条件と測定値を記録すると、次に試す条件を提案します。</p>
     </div>
     <div class="privacy"><span aria-hidden="true">●</span> 条件・結果はこのブラウザ内のみ</div>
   </div>
 </header>
 <main class="wrap" id="main">
-  <p class="caution"><strong>実施前に必ず確認:</strong> 出力は次に試す条件の候補です。実施の可否や安全性は判定しません。規格、設備の上限、手順を先に確認し、試せない条件は除外してください。</p>
+  <div id="start" class="actions">
+    <strong>はじめての方は</strong>
+    <button id="try-example" type="button" class="secondary">サンプルで試す</button>
+    <button id="restore" type="button" class="quiet">JSONから再開</button>
+  </div>
+  <section id="dashboard" aria-labelledby="summary-title" hidden>
+    <div class="summary-info">
+      <p class="tag">試行の概要</p>
+      <h2 id="summary-title" tabindex="-1"></h2>
+      <p class="small" id="summary-count"></p>
+    </div>
+    <div id="summary-values"></div>
+  </section>
   <p class="feedback" id="feedback" role="status" aria-live="polite"></p>
+  <p class="caution"><strong>実施前に必ず確認:</strong> 提案は安全性や実施可否を判定しません。規格・設備の上限・手順を確認し、試せない条件は除外してください。</p>
   <nav class="flow" aria-label="進め方">
-    <a href="#setup">01 <span>探索範囲を設定</span></a>
-    <a href="#record">02 <span>結果を記録</span></a>
-    <a href="#suggest">03 <span>次の条件を提案</span></a>
-    <a href="#plot">04 <span>結果をグラフで確認</span></a>
+    <a href="#setup"><span>01</span>設定</a>
+    <a href="#record"><span>02</span>記録</a>
+    <a href="#suggest"><span>03</span>提案・予測</a>
+    <a href="#plot"><span>04</span>グラフ</a>
+    <a href="#backup">データ管理</a>
   </nav>
 
   <section class="card" id="setup" aria-labelledby="setup-title">
@@ -179,7 +193,7 @@
       <div id="plot-overview"></div>
     </details>
   </section>
-  <section class="card backup" aria-labelledby="backup-title">
+  <section class="card backup" id="backup" aria-labelledby="backup-title">
     <div><p class="tag">データ管理</p><h2 id="backup-title">バックアップ</h2></div>
     <p class="hint">ブラウザのデータを削除したり、別端末・別ブラウザ・別の配信元で開いたりすると自動では引き継がれません。JSONを保存してください。</p>
     <div class="actions">

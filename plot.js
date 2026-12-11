@@ -138,7 +138,7 @@
         data.status === "pooled" ? "予測の幅を見るには、表示方法を「ほかの条件を固定（予測断面）」に切り替えてください。" : messages[data.status]}`;
     $("plot-latest-key").hidden = !data.measured.some(p => p.index === latest);
     $("plot-model-key").hidden = $("plot-band-key").hidden = !data.series.length;
-    if (data.sampled) note.textContent += " 離散候補が多いため等間隔に抽出して表示しています。";
+    if (data.sampled) note.textContent += " 候補が多いため、除外範囲を除いて最大96点を抽出しています。";
     if (data.status === "need-data") note.textContent += `（有効な条件 ${data.unique} / ${data.threshold}）`;
     $("plot-point-hint").hidden = !data.measured.length;
     const outside = data.measured.filter(p => p.otherSlice).length;

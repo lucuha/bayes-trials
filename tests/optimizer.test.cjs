@@ -322,3 +322,54 @@ test("manual prediction validates inputs, handles unavailable model and permits 
   A.deepEqual(O.predict({ ...p, runs }, [1.25]), { status:"flat" });
   A.equal(O.predict({ ...p, runs: runs.map((r, i) => ({...r, result: i})) }, [1.25]).status, "ok");
 });
+
+test("single-condition exclusions shrink huge grids before checking combinations and history", () => {
+  const vars = ["x", "y", "z"].map(name => v(name, "integer", 0, 1e6));
+  const rules = vars.flatMap((_, index) => [
+    [{ index, min: 0, max: 10 + index }], [{ index, min: 12 + index, max: 1e6 }]
+  ]);
+  const p = project(vars, [], { rules });
+  const s = O.suggest(p);
+  A.equal(s.status, "ok");
+  A.deepEqual(s.values, [11, 12, 13]);
+  A.equal(O.suggest({ ...p, runs: [skip(s.values)] }).status, "exhausted");
+  const paired = [{ index: 0, min: 11, max: 11 }, { index: 1, min: 12, max: 12 }];
+  A.equal(O.suggest({ ...p, rules: [...rules, paired] }).status, "exhausted");
+});
+
+test("discrete slice samples surviving grid islands, including conditional exclusions", () => {
+  const vars = [v("x", "integer", 0, 1e6), v("material", "categorical", ["A", "B"])];
+  const rules = [[0, 10], [13, 13], [17, 1e6]].map(([min, max]) =>
+    [{ index: 0, min, max }, { index: 1, level: "A" }]);
+  const p = project(vars, [0, 2, 4, 8].map(x => obs([x, "B"], x)), { rules });
+  const a = O.graph(p, 0, [null, "A"]);
+  A.equal(a.status, "model");
+  A.deepEqual(a.series.flat().map(pt => pt.x), [11, 12, 14, 15, 16]);
+  A.equal(a.sampled, false);
+  const b = O.graph(p, 0, [null, "B"]);
+  A.equal(b.series.length, 96);
+  A.equal(b.sampled, true);
+  A.equal(b.forbidden.length, 0);
+  const blocked = O.graph({ ...p, rules: [[{ index: 1, level: "A" }]] }, 0, [null, "A"]);
+  A.equal(blocked.status, "blocked");
+});
+
+test("sampled integer slices show isolated survivors too, without drawing through exclusions", () => {
+  const p = project([v("x", "integer", 0, 1e6)], [0, 2, 4, 8].map(x => obs([x], x)), {
+    rules: [[{ index: 0, min: 100, max: 150 }], [{ index: 0, min: 110, max: 180 }],
+      [{ index: 0, min: 182, max: 200 }]]
+  });
+  const points = O.graph(p, 0).series.flat().map(pt => pt.x);
+  A.equal(points.length, 96);
+  A.ok(points.includes(181));
+  A.ok(points.every((x, i) => !O.blocked(p, [x]) && (i === 0 || x > points[i - 1])));
+});
+
+test("decimal and choice restrictions stay inclusive, ignoring intervals entirely between steps", () => {
+  const vars = [{ ...v("x", "continuous", 0.1, 10000), step: 0.2 }, v("t", "categorical", ["A", "B", "C"])];
+  const rules = [[{ index: 0, min: 0.1, max: 0.3 }], [{ index: 0, min: 0.51, max: 0.69 }],
+    [{ index: 0, min: 0.7, max: 10000 }], [{ index: 1, level: "A" }], [{ index: 1, level: "C" }]];
+  const p = project(vars, [], { rules });
+  A.deepEqual(O.suggest(p).values, [0.5, "B"]);
+  A.equal(O.suggest({ ...p, runs: [obs([0.5, "B"], 1)] }).status, "exhausted");
+});
