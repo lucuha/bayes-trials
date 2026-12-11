@@ -292,6 +292,38 @@ try:
         page.once("dialog", lambda dialog: dialog.accept())
         page.locator("#reset").click()
         expect(page.locator("#plot-point-hint")).to_be_hidden()
+        # A fresh project offers a shortcut into the example and summaries.
+        expect(page.locator("#dashboard")).to_be_hidden()
+        page.emulate_media(reduced_motion="reduce")
+        page.locator("#try-example").click()
+        expect(page.locator("#summary-count")).to_contain_text("有効な実測 4 / 全4件")
+        metrics = page.locator("#summary-values .metric")
+        expect(metrics.first.locator("strong")).to_have_text("23")
+        expect(metrics.last.locator("strong")).to_have_text("30")
+        metrics.first.click()
+        expect(page.locator("#run-detail-title")).to_have_text("試行 #2")
+        page.locator("#run-detail-close").click()
+        page.locator("#direction").select_option("max")
+        page.locator("#save").click()
+        expect(metrics.first.locator("strong")).to_have_text("35")
+        for width in [320, 768, 1280]:
+            page.set_viewport_size({"width": width, "height": 800})
+            assert page.evaluate("document.documentElement.scrollWidth") == width
+            for target in ["record", "suggest", "plot", "backup", "setup"]:
+                link = page.locator(f'.flow a[href="#{target}"]')
+                link.click()
+                expect(link).to_have_attribute("aria-current", "location")
+                assert page.locator("#" + target).bounding_box()["y"] >= page.locator(".flow").bounding_box()["height"]
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.locator("#reset").click()
+        with page.expect_file_chooser() as chooser:
+            page.locator("#restore").click()
+        chooser.value.set_files({"name": "backup.json", "mimeType": "application/json", "buffer": backup})
+        expect(page.locator("#summary-title")).to_have_text("作業時間（分）")
+        expect(metrics.last.locator("strong")).to_have_text("未測定")
+        expect(page.locator("#dashboard + #feedback")).to_contain_text("バックアップを読み込み")
+        assert not errors, errors
+        assert not outbound, outbound
         browser.close()
 finally:
     server.shutdown()

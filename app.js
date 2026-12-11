@@ -16,8 +16,9 @@
   let suggestionEpoch = 0;
   let overviewProject, currentSuggestion, updateOverviewMarker;
 
-  function feedback(message, error = false) {
+  function feedback(message, error = false, section) {
     const box = $("feedback");
+    if (section) $(section).after(box);
     box.textContent = message;
     box.classList.toggle("error", error);
   }
@@ -56,11 +57,11 @@
     return b;
   }
   function readNumber(field) { return field.value === "" ? NaN : field.valueAsNumber; }
-  function saveProject(next, message) {
+  function saveProject(next, message, section) {
     project = O.validate(next);
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(project)); volatile = false; }
     catch { volatile = true; }
-    feedback(message + (volatile ? " 自動保存できません。JSONを書き出してください。" : ""), volatile);
+    feedback(message + (volatile ? " 自動保存できません。JSONを書き出してください。" : ""), volatile, section);
   }
   function updateEditing() {
     editing = editing.map(fields => ({
@@ -231,7 +232,34 @@
   function descriptions(values) {
     return values.map((value, i) => `${project.variables[i].name}＝${value}`).join("、");
   }
+  function renderDashboard() {
+    $("start").hidden = !!project;
+    $("dashboard").hidden = !project;
+    const values = $("summary-values");
+    values.replaceChildren();
+    if (!project) return;
+    const { rows, best, observed } = window.BayesProgress.build(project, O);
+    const snapshot = project;
+    $("summary-title").textContent = project.objective;
+    $("summary-count").textContent = [
+      project.direction === "min" ? "最小化" : "最大化",
+      `${project.variables.length}変数`, `有効な実測 ${observed} / 全${rows.length}件`
+    ].join(" ・ ");
+    function metric(label, row) {
+      const item = row ? button("", () => {
+        if (snapshot === project) openRunDetail([row.index], item);
+      }, "metric") : el("div", undefined, "metric");
+      const value = !row ? "—" : row.result === null ? "未測定" : String(row.result);
+      item.append(el("span", label, "small"), el("strong", value));
+      if (row) item.append(el("span", `#${row.index}${row.blocked ? "（除外）" : ""} 詳細 ›`, "metric-link"));
+      values.append(item);
+    }
+    metric("最良実測（単発）", best);
+    metric("直近の記録", rows.at(-1));
+  }
+
   function renderHistory() {
+    renderDashboard();
     const host = $("history");
     host.replaceChildren();
     $("run-count").textContent = project ? `${project.runs.length} / ${O.MAX_RUNS}件` : "0件";
@@ -267,7 +295,7 @@
       cell.append(button("転記", () => prefill(row.values, "過去の条件を転記しました。測定値は未入力です。")),
         button("削除", () => {
           if (!window.confirm("この試行を削除しますか？")) return;
-          saveProject({ ...project, runs: project.runs.filter((_, k) => k !== i) }, "試行を削除しました。");
+          saveProject({ ...project, runs: project.runs.filter((_, k) => k !== i) }, "試行を削除しました。", "run-form");
           renderHistory(); refreshSetupLocks(); clearSuggestion();
         }, "quiet danger"));
       tr.append(cell);
@@ -289,7 +317,7 @@
       const terms = rule.map(t => `${project.variables[t.index].name}：${t.level ?? (t.min + "〜" + t.max)}`);
       row.append(el("p", `ルール ${i + 1}　${terms.join(" かつ ")}`),
         button("削除", () => {
-          saveProject({ ...project, rules: project.rules.filter((_, k) => k !== i) }, "除外ルールを削除しました。");
+          saveProject({ ...project, rules: project.rules.filter((_, k) => k !== i) }, "除外ルールを削除しました。", "rule-form");
           renderRules(); renderHistory(); refreshSetupLocks(); clearSuggestion();
         }, "quiet danger"));
       host.append(row);
@@ -443,6 +471,30 @@
     host.append(button("条件を記録欄に転記", () => prefill(result.values, "提案した条件を転記しました。実行後に測定値を入力してください。"), "secondary"));
   }
 
+  // Mark the visible section even when navigating without the shortcut links.
+  const links = [...document.querySelectorAll(".flow a")];
+  const sections = links.map(link => document.querySelector(link.hash));
+  function updateLocation() {
+    const threshold = document.querySelector(".flow").offsetHeight + 24;
+    let active = 0;
+    sections.forEach((section, index) => {
+      if (section.getBoundingClientRect().top <= threshold) active = index;
+    });
+    if (window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 1)
+      active = links.length - 1;
+    links.forEach((link, i) => {
+      if (i === active) link.setAttribute("aria-current", "location");
+      else link.removeAttribute("aria-current");
+    });
+  }
+  window.addEventListener("scroll", updateLocation, { passive: true });
+  window.addEventListener("resize", updateLocation);
+  $("try-example").addEventListener("click", () => {
+    $("example").click();
+    if (project) $("summary-title").focus({ preventScroll: true });
+  });
+
+
   $("setup-form").addEventListener("input", markSetupDirty);
   $("advanced-enabled").addEventListener("change", updateAdvancedControls);
   $("advanced-defaults").addEventListener("click", () => {
@@ -470,35 +522,35 @@
         throw new Error("試行やルールがある状態では、条件の追加・削除・種類変更はできません。");
       if (previous?.runs.length && settings.objective !== previous.objective &&
           !window.confirm("目的の名前・単位が変わります。既存の測定値は変換されません。同じ指標・単位の名称修正ですか？")) return;
-      saveProject(settings, "探索範囲を保存しました。");
+      saveProject(settings, "探索範囲を保存しました。", "setup-form");
       renderAll();
-    } catch (error) { feedback(error.message, true); }
+    } catch (error) { feedback(error.message, true, "setup-form"); }
   });
   $("rule-form").addEventListener("submit", event => {
     event.preventDefault();
     if (!project) return;
-    if (setupDirty) { feedback("除外ルールを追加する前に、設定を保存してください。", true); return; }
+    if (setupDirty) { feedback("除外ルールを追加する前に、設定を保存してください。", true, "rule-form"); return; }
     try {
       const rule = ruleFields.flatMap((r, index) => !r.enabled.checked ? [] :
         [r.level ? { index, level: r.level.value } : { index, min: readNumber(r.min), max: readNumber(r.max) }]);
-      saveProject({ ...project, rules: [...project.rules, rule] }, "除外ルールを追加しました。");
+      saveProject({ ...project, rules: [...project.rules, rule] }, "除外ルールを追加しました。", "rule-form");
       renderRules(); renderHistory(); refreshSetupLocks(); clearSuggestion();
-    } catch (error) { feedback(error.message, true); }
+    } catch (error) { feedback(error.message, true, "rule-form"); }
   });
   $("run-status").addEventListener("change", renderRunStatus);
   $("run-form").addEventListener("submit", event => {
     event.preventDefault();
     if (!project) return;
-    if (setupDirty) { feedback("試行を追加する前に、設定を保存してください。", true); return; }
+    if (setupDirty) { feedback("試行を追加する前に、設定を保存してください。", true, "run-form"); return; }
     const values = runFields.map((field, i) => project.variables[i].kind === "categorical" ? field.value : readNumber(field));
     const status = $("run-status").value;
     try {
       if (O.blocked(project, values) && !window.confirm("この条件は除外対象です。学習には使いません。記録だけ残しますか？")) return;
       const row = { values, status, result: status === "observed" ? readNumber($("result")) : null, note: $("note").value.trim() };
-      saveProject({ ...project, runs: [...project.runs, row] }, "試行を記録しました。");
+      saveProject({ ...project, runs: [...project.runs, row] }, "試行を記録しました。", "run-form");
       $("result").value = ""; $("note").value = ""; $("prefill").textContent = "";
       renderHistory(); refreshSetupLocks(); clearSuggestion();
-    } catch (error) { feedback(error.message, true); }
+    } catch (error) { feedback(error.message, true, "run-form"); }
   });
   $("compute").addEventListener("click", () => {
     if (!project || setupDirty) return;
@@ -509,7 +561,7 @@
     setTimeout(() => {
       if (epoch !== suggestionEpoch) return;
       try { showSuggestion(O.suggest(snapshot)); }
-      catch (error) { feedback(error.message, true); clearSuggestion(); }
+      catch (error) { feedback(error.message, true, "recommendation"); clearSuggestion(); }
       finally { $("compute").disabled = !project || setupDirty; }
     }, 20);
   });
@@ -521,9 +573,15 @@
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
     feedback(setupDirty ? "保存済みの記録をダウンロードしました。未保存の設定変更は含みません。" :
-      "バックアップをダウンロードしました。");
+      "バックアップをダウンロードしました。", false, "backup");
   });
-  $("import").addEventListener("click", () => $("import-file").click());
+  let importSource = "backup";
+  for (const [id, source] of [["import", "backup"], ["restore", "dashboard"]]) {
+    $(id).addEventListener("click", () => {
+      importSource = source;
+      $("import-file").click();
+    });
+  }
   $("import-file").addEventListener("change", async () => {
     const file = $("import-file").files[0];
     $("import-file").value = "";
@@ -532,15 +590,16 @@
       if (file.size > 524288) throw new Error("512KB以下のJSONバックアップを選んでください。");
       const imported = O.validate(JSON.parse(await file.text()));
       if ((project || setupDirty) && !window.confirm("現在の設定と記録を、読み込んだJSONで置き換えますか？")) return;
-      saveProject(imported, "バックアップを読み込みました。"); renderAll();
-    } catch (error) { feedback(`読み込めませんでした：${error.message}`, true); }
+      saveProject(imported, "バックアップを読み込みました。", importSource); renderAll();
+      if (importSource === "dashboard") $("summary-title").focus({ preventScroll: true });
+    } catch (error) { feedback(`読み込めませんでした：${error.message}`, true, importSource); }
   });
   $("reset").addEventListener("click", () => {
     if ((!project && !setupDirty) || !window.confirm("このブラウザの設定と試行記録をすべて削除しますか？")) return;
     try { localStorage.removeItem(STORAGE_KEY); volatile = false; }
     catch { volatile = true; }
     project = null; renderAll();
-    feedback(volatile ? "画面を初期化しましたが、保存領域を削除できませんでした。ブラウザ設定からサイトデータを削除してください。" : "設定と試行記録を初期化しました。", volatile);
+    feedback(volatile ? "画面を初期化しましたが、保存領域を削除できませんでした。ブラウザ設定からサイトデータを削除してください。" : "設定と試行記録を初期化しました。", volatile, "backup");
   });
   $("example").addEventListener("click", () => {
     if ((project || setupDirty) && !window.confirm("現在の設定・記録を架空のサンプルで置き換えますか？")) return;
@@ -552,7 +611,7 @@
       rules: [[{ index: 0, min: 10, max: 12 }, { index: 2, level: "架空B" }]],
       runs: [[2,1,"架空A",35],[5.2,3,"架空B",23],[8,2,"架空A",25],[11,4,"架空A",30]].map(
         ([x,n,c,result]) => ({ values: [x,n,c], result, status: "observed", note: "架空の試行データ。使い方の確認用です。" }))
-    }, "架空の試行データを読み込みました。");
+    }, "架空の試行データを読み込みました。", project ? "backup" : "dashboard");
     renderAll();
   });
   try {
@@ -560,4 +619,5 @@
     if (stored) project = O.validate(JSON.parse(stored));
   } catch { feedback("ブラウザの保存データを開けませんでした。JSONがあれば復元できます。", true); }
   renderAll();
+  updateLocation();
 })();

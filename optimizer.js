@@ -64,11 +64,50 @@
       num(x) && x >= v.min && x <= v.max && (v.kind !== "integer" || Number.isSafeInteger(x));
   }
   function key(values) { return JSON.stringify(values); }
+  function matches(v, term, x) {
+    return v.kind === "categorical" ? x === term.level : x >= term.min && x <= term.max;
+  }
   function blocked(project, values) {
-    return project.rules.some(rule => rule.every(term => {
-      const v = project.variables[term.index], x = values[term.index];
-      return v.kind === "categorical" ? x === term.level : x >= term.min && x <= term.max;
-    }));
+    return project.rules.some(rule => rule.every(term => matches(project.variables[term.index], term, values[term.index])));
+  }
+
+  // Half-open index ranges on a finite grid. Binary-search the displayed
+  // values, not (boundary - min) / step, to keep decimal endpoints inclusive.
+  function gridDomain(v, terms) {
+    const size = gridSize(v);
+    if (!Number.isFinite(size)) return null;
+    function bound(x, strict) {
+      let lo = 0, hi = size;
+      while (lo < hi) {
+        const mid = lo + Math.floor((hi - lo) / 2);
+        const value = gridValue(v, mid);
+        if (value < x || (strict && value === x)) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo;
+    }
+    const cuts = terms.map(t => {
+      if (!t) return [0, size]; // The fixed conditions alone exclude this slice.
+      if (v.kind === "categorical") {
+        const i = v.levels.indexOf(t.level);
+        return [i, i + 1];
+      }
+      return [bound(t.min, false), bound(t.max, true)];
+    }).filter(([a, b]) => b > a).sort((a, b) => a[0] - b[0]);
+    const ranges = [];
+    let start = 0;
+    for (const [a, b] of cuts) {
+      if (a > start) ranges.push([start, a]);
+      start = Math.max(start, b);
+    }
+    if (start < size) ranges.push([start, size]);
+    function at(rank) {
+      for (const [a, b] of ranges) {
+        if (rank < b - a) return gridValue(v, a + rank);
+        rank -= b - a;
+      }
+    }
+    return { count: ranges.reduce((n, [a, b]) => n + (b - a), 0), ranges, at };
   }
   function validateAdvanced(value) {
     check(obj(value) && typeof value.enabled === "boolean", "詳細設定モードの状態が不正です。");
@@ -313,7 +352,12 @@
       seen.add(id);
       output.push(values);
     }
-    const sizes = vars.map(gridSize);
+    // Only unconditional single-axis rules can be applied before combining
+    // axes. add() still checks every rule, including multi-axis exclusions.
+    const single = project.rules.filter(r => r.length === 1).map(r => r[0]);
+    const domains = vars.map((v, i) => gridDomain(v, single.filter(t => t.index === i)));
+    const sizes = domains.map(domain => domain ? domain.count : Infinity);
+    if (sizes.includes(0)) return { rows: [], exact: true };
     const space = sizes.reduce((a, b) => a * b, 1);
     // Bound worst-case cost (partly discrete spaces are searched approximately).
     if (Number.isSafeInteger(space) && space <= 4096) {
@@ -322,12 +366,17 @@
         add(vars.map((v, j) => {
           const level = offset % sizes[j];
           offset = Math.floor(offset / sizes[j]);
-          return gridValue(v, level);
+          return domains[j].at(level);
         }));
       }
       return { rows: output, exact: true };
     }
-    const midpoint = vars.map(v => sample(v, 0.5));
+    function sampleAxis(j, fraction) {
+      const d = domains[j];
+      if (!single.length || !d) return sample(vars[j], fraction);
+      return d.at(Math.min(d.count - 1, Math.floor(fraction * d.count)));
+    }
+    const midpoint = vars.map((_, j) => sampleAxis(j, 0.5));
     add(midpoint);
     // Exclusion boundaries are explicit information. Probe them and their
     // interval midpoints rather than relying only on a quasi-random cloud.
@@ -358,7 +407,7 @@
       }
     }
     for (let j = 0; j < vars.length; j++)
-      for (const t of [0, 1]) add(vars.map((v, k) => sample(v, j === k ? t : 0.5)));
+      for (const t of [0, 1]) add(vars.map((_, k) => sampleAxis(k, j === k ? t : 0.5)));
     for (const row of ranked.slice(0, 4)) {
       const z = encode(vars, row.values);
       for (let j = 0; j < vars.length; j++) {
@@ -378,7 +427,7 @@
     const { probes, attempts } = DENSITIES[density];
     const target = output.length + probes;
     for (let i = 1; i <= attempts && output.length < target; i++)
-      add(vars.map((v, j) => sample(v, halton(i, bases[j]))));
+      add(vars.map((_, j) => sampleAxis(j, halton(i, bases[j]))));
     return { rows: output, exact: false };
   }
 
@@ -492,32 +541,52 @@
       return !blocked(p, values);
     }
     const size = gridSize(v);
+    // Keep only exclusions that apply on this particular slice.
+    const terms = p.rules.filter(rule => rule.every(t =>
+      t.index === axis || matches(p.variables[t.index], t, values[t.index]))).map(rule => rule.find(t => t.index === axis));
     let sampleSeries;
     if (kind === "point") {
       const cap = 96;
-      const n = Math.min(cap, size);
-      const indices = [...new Set(Array.from({ length: n }, (_, j) => n === 1 ? 0 : Math.round(j * ((size - 1) / (n - 1)))))];
-      const xs = indices.map(i => gridValue(v, i));
+      let xs;
+      if (size <= cap) {
+        xs = Array.from({ length: size }, (_, i) => gridValue(v, i));
+        answer.sampled = false;
+      } else {
+        const { count, ranges } = gridDomain(v, terms);
+        answer.sampled = count > cap;
+        // At most MAX_RULES + 1 islands. Reserve one point per island,
+        // then allocate the remaining budget to the sparsest ranges.
+        const quota = ranges.map(() => 1);
+        for (let n = ranges.length; n < Math.min(cap, count); n++) {
+          let winner = 0;
+          for (let i = 1; i < ranges.length; i++) {
+            if ((ranges[i][1] - ranges[i][0]) / quota[i] >
+                (ranges[winner][1] - ranges[winner][0]) / quota[winner]) winner = i;
+          }
+          quota[winner]++;
+        }
+        xs = [];
+        let start = 0;
+        for (const [i, [a, b]] of ranges.entries()) {
+          if (a > start) forbidden.push({ lo: gridValue(v, start), hi: gridValue(v, a - 1) });
+          start = b;
+          for (let j = 0; j < quota[i]; j++) {
+            const fraction = quota[i] === 1 ? 0.5 : j / (quota[i] - 1);
+            xs.push(gridValue(v, a + Math.round((b - a - 1) * fraction)));
+          }
+        }
+        if (start < size) forbidden.push({ lo: gridValue(v, start), hi: gridValue(v, size - 1) });
+      }
       sampleSeries = xs.filter(x => {
         if (allowed(x)) return true;
         forbidden.push({ x });
         return false;
       }).map(x => [x]);
-      answer.sampled = size > cap;
     } else {
-      // Restrict boundary extraction to rules that can match this exact slice.
       // A bounded set of regular probes alone could bridge a very thin
       // excluded interval or miss a small feasible island.
       const edges = [v.min, v.max];
-      for (const rule of p.rules) {
-        let band = null;
-        const match = rule.every(term => {
-          const field = p.variables[term.index];
-          const x = values[term.index];
-          if (term.index === axis) { band = term; return true; }
-          return field.kind === "categorical" ? x === term.level : x >= term.min && x <= term.max;
-        });
-        if (!match) continue;
+      for (const band of terms) {
         const lo = band ? band.min : v.min, hi = band ? band.max : v.max;
         forbidden.push({ lo, hi });
         edges.push(lo, hi);
