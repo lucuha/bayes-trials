@@ -383,7 +383,28 @@
     detailOpener = opener;
     if (!dialog.open) dialog.showModal();
   }
-  $("run-detail-close").addEventListener("click", () => $("run-detail").close());
+  const runDetail = $("run-detail");
+  $("run-detail-close").addEventListener("click", () => runDetail.close());
+  // The native dialog also receives clicks from its backdrop. Keep clicks
+  // in dialog padding and gestures that started inside from closing it.
+  const onBackdrop = event => {
+    if (event.target !== runDetail) return false;
+    const { left, right, top, bottom } = runDetail.getBoundingClientRect();
+    return event.clientX < left || event.clientX >= right ||
+      event.clientY < top || event.clientY >= bottom;
+  };
+  let startedOnBackdrop = false;
+  runDetail.addEventListener("pointerdown", event => {
+    startedOnBackdrop = event.isPrimary && event.button === 0 && onBackdrop(event);
+  });
+  const clearBackdropGesture = () => { startedOnBackdrop = false; };
+  runDetail.addEventListener("pointercancel", clearBackdropGesture);
+  runDetail.addEventListener("close", clearBackdropGesture);
+  runDetail.addEventListener("click", event => {
+    const dismiss = startedOnBackdrop && event.detail > 0 && onBackdrop(event);
+    clearBackdropGesture();
+    if (dismiss && runDetail.open) runDetail.close();
+  });
   $("run-detail").addEventListener("close", () => {
     if (detailOpener?.isConnected) detailOpener.focus({ preventScroll: true });
     detailOpener = null;
