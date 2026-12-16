@@ -258,6 +258,55 @@
     metric("直近の記録", rows.at(-1));
   }
 
+  // Corrections must not replace the draft in the new-trial form.
+  const editor = $("run-edit");
+  $("edit-cancel").addEventListener("click", () => editor.close());
+  function editRun(index) {
+    const snapshot = project;
+    const row = snapshot.runs[index];
+    $("edit-title").textContent = `試行 #${index + 1} を編集`;
+    $("edit-error").textContent = "";
+    $("edit-values").replaceChildren();
+    const fields = conditionInputs($("edit-values"));
+    fields.forEach((field, i) => { field.value = row.values[i]; });
+    const status = $("edit-status"), result = $("edit-result");
+    status.value = row.status;
+    $("edit-objective").textContent = snapshot.objective;
+    result.value = row.result ?? "";
+    $("edit-note").value = row.note;
+    status.onchange = () => {
+      result.disabled = result.parentElement.hidden = status.value === "skipped";
+    };
+    status.onchange();
+    $("edit-form").onsubmit = event => {
+      event.preventDefault();
+      if (snapshot !== project || setupDirty) {
+        $("edit-error").textContent = "設定を保存してから編集し直してください。";
+        return;
+      }
+      const values = fields.map((field, i) => project.variables[i].kind === "categorical" ? field.value : readNumber(field));
+      if (O.blocked(project, values) && !window.confirm("この条件は除外対象です。学習には使いません。記録だけ残しますか？")) return;
+      if (row.status === "observed" && status.value === "skipped" &&
+          !window.confirm("未測定に変更すると、保存済みの測定値が消えます。変更しますか？")) return;
+      const replacement = { values, status: status.value, result: result.disabled ? null : readNumber(result), note: $("edit-note").value };
+      const runs = project.runs.slice();
+      runs[index] = replacement;
+      try {
+        saveProject({ ...project, runs }, `試行 #${index + 1} を更新しました。`, "run-form");
+      } catch (error) {
+        $("edit-error").textContent = error.message;
+        return;
+      }
+      editor.close();
+      const { scrollLeft, scrollTop } = $("history").querySelector(".table-scroll");
+      renderHistory();
+      clearSuggestion();
+      $(`edit-run-${index + 1}`).focus({ preventScroll: true });
+      $("history").querySelector(".table-scroll").scrollTo(scrollLeft, scrollTop);
+    };
+    editor.showModal();
+  }
+
   function renderHistory() {
     renderDashboard();
     const host = $("history");
@@ -292,7 +341,9 @@
       index.append(open);
       tr.append(index, el("td", descriptions(row.values)), el("td", muted ? `${value}（除外）` : value), el("td", row.note || "—"));
       const cell = el("td");
-      cell.append(button("転記", () => prefill(row.values, "過去の条件を転記しました。測定値は未入力です。")),
+      const edit = button("編集", () => { if (shownProject === project) editRun(i); });
+      edit.id = `edit-run-${i + 1}`;
+      cell.append(edit, button("転記", () => prefill(row.values, "過去の条件を転記しました。測定値は未入力です。")),
         button("削除", () => {
           if (!window.confirm("この試行を削除しますか？")) return;
           saveProject({ ...project, runs: project.runs.filter((_, k) => k !== i) }, "試行を削除しました。", "run-form");
@@ -369,13 +420,7 @@
       if (excluded) section.append(el("p", "現在の除外ルールに該当します。", "small"));
       const retry = button("同じ条件を再測定欄に転記", () => {
         if (chosen !== project) return dialog.close();
-        const touchedResult = $("result").value !== "" || $("note").value.trim() !== "";
-        const touchedConditions = runFields.some(field => field.value !== "");
-        if ((touchedResult || touchedConditions) &&
-            !window.confirm("試行欄の未保存の条件・測定値・メモを置き換えますか？")) return;
-        detailOpener = null;
-        dialog.close();
-        prefill(row.values, "過去と同じ条件を転記しました。新しく測定して結果を入力してください。");
+        prefill(row.values, "過去と同じ条件を転記しました。新しく測定して結果を入力してください。", dialog);
       }, "secondary");
       retry.disabled = excluded || chosen.runs.length >= O.MAX_RUNS;
       section.append(retry); content.append(section);
@@ -459,7 +504,14 @@
     predictSchema = undefined;
     renderSetup(); renderInstructions(); renderRules(); renderRun(); renderHistory(); clearSuggestion();
   }
-  function prefill(values, message) {
+  function prefill(values, message, dialog) {
+    const touched = $("result").value !== "" || $("note").value !== "" ||
+      $("run-status").value === "skipped" || runFields.some(field => field.value !== "");
+    if (touched && !window.confirm("試行欄の未保存の条件・測定値・メモを置き換えますか？")) return;
+    if (dialog) {
+      detailOpener = null;
+      dialog.close();
+    }
     runFields.forEach((field, i) => { field.value = values[i]; });
     $("run-status").value = "observed";
     $("result").value = "";

@@ -3,7 +3,7 @@
 html { scroll-behavior:smooth; scroll-padding-top:4.5rem; }
 body { margin:0; color:var(--ink); background:var(--paper); font:16px/1.65 system-ui, "Yu Gothic UI", "Hiragino Kaku Gothic ProN", sans-serif; }
 a { color:var(--brand); }
-button, input,select { font:inherit; }
+button, input,select,textarea { font:inherit; }
 button { cursor:pointer; border:1px solid transparent; border-radius:9px; padding:.56rem 1rem; background:var(--brand); color:#fff; min-height:44px; font-weight:650; }
 button:hover { background:#103829; }
 button:disabled { opacity:.5; cursor:not-allowed; }
@@ -54,7 +54,7 @@ button.metric:hover { background:var(--soft); }
 .config { grid-template-columns:2fr 1fr 1fr; }
 label { display:flex; flex-direction:column; gap:.24rem; min-width:0; font-weight:600; }
 .full { grid-column:1/-1; }
-input,select { color:var(--ink); background:#fbfcfa; padding:.5rem .62rem; min-height:43px; border:1px solid #aabeb3; border-radius:8px; width:100%; }
+input,select,textarea { color:var(--ink); background:#fbfcfa; padding:.5rem .62rem; min-height:43px; border:1px solid #aabeb3; border-radius:8px; width:100%; }
 .variable-list,.records { display:grid; grid-template-columns:minmax(0,1fr); gap:.65rem; margin:.75rem 0 1rem; }
 .variable,.rule-row { background:#f7faf7; border:1px solid #deebe2; border-radius:10px; padding:.65rem; }
 .variable-head { display:flex; justify-content:space-between; gap:.5rem; align-items:center; margin-bottom:.5rem; }
@@ -159,9 +159,11 @@ footer { color:var(--muted); padding:.3rem 0 2rem; font-size:.86rem; }
 .progress-table { margin-top:.55rem; }
 .chart-point-action { cursor:pointer; }
 .chart-point-action:focus-visible { outline:none; stroke:#102c64; stroke-width:3; }
-#run-detail { width:min(calc(100% - 1.5rem), 620px); max-height:88vh; overflow:auto; padding:1.1rem;
+#run-detail, #run-edit { width:min(calc(100% - 1.5rem), 620px); max-height:88vh; overflow:auto; padding:1.1rem;
   color:var(--ink); border:1px solid var(--line); border-radius:14px; }
-#run-detail::backdrop { background:#112e25a8; }
+#run-edit { overflow-wrap:anywhere; }
+#edit-error:not(:empty) { margin-bottom:.75rem; }
+#run-detail::backdrop, #run-edit::backdrop { background:#112e25a8; }
 .run-detail-item { border-top:1px solid var(--line); margin-top:.65rem; padding-top:.65rem; }
 .run-detail-item dl { display:grid; grid-template-columns: minmax(6rem,35%) 1fr; gap:.25rem .75rem; }
 .run-detail-item dt { font-weight:650; overflow-wrap:anywhere; }
