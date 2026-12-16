@@ -505,8 +505,9 @@
     renderSetup(); renderInstructions(); renderRules(); renderRun(); renderHistory(); clearSuggestion();
   }
   function prefill(values, message, dialog) {
-    const touched = $("result").value !== "" || $("note").value !== "" ||
-      $("run-status").value === "skipped" || runFields.some(field => field.value !== "");
+    // Incomplete numbers such as "-" expose an empty value, but still contain a draft.
+    const touched = $("note").value !== "" || $("run-status").value === "skipped" ||
+      [$("result"), ...runFields].some(field => field.value !== "" || field.validity.badInput);
     if (touched && !window.confirm("試行欄の未保存の条件・測定値・メモを置き換えますか？")) return;
     if (dialog) {
       detailOpener = null;

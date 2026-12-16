@@ -63,6 +63,15 @@ try:
         predict.locator("select").select_option("A")
         predict.get_by_role("button", name="予測する").click()
         expect(prediction).to_contain_text("あと4件必要")
+        # Number inputs expose an incomplete draft as an empty value.
+        for selector in ("#run-fields input", "#result"):
+            field = page.locator(selector)
+            field.press("-")
+            assert field.evaluate("el => el.validity.badInput")
+            page.once("dialog", lambda dialog: dialog.dismiss())
+            page.get_by_role("button", name="条件を記録欄に転記").click()
+            assert field.evaluate("el => el.validity.badInput")
+            field.fill("")
         page.get_by_role("button", name="条件を記録欄に転記").click()
         expect(page.locator("#run-fields select")).to_have_value("A")
         page.locator("#result").fill("6")
