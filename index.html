@@ -212,6 +212,21 @@
   </div>
   <div id="run-detail-content"></div>
 </dialog>
+<dialog id="run-edit" aria-labelledby="edit-title">
+  <form id="edit-form">
+    <h2 id="edit-title"></h2>
+    <p class="hint">試行番号を変えずに記録を訂正します。新しい試行は追加しません。</p>
+    <div id="edit-values" class="grid"></div>
+    <div class="grid">
+      <label>試行の状態<select id="edit-status"><option value="observed">測定済み</option><option value="skipped">未測定・実施できなかった</option></select></label>
+      <label><span id="edit-objective"></span><input id="edit-result" type="number" step="any" required></label>
+      <label class="full">メモ（任意）<textarea id="edit-note" rows="2" maxlength="300"></textarea></label>
+    </div>
+    <p role="alert" class="feedback error" id="edit-error"></p>
+    <button type="submit">変更を保存</button>
+    <button type="button" class="quiet" id="edit-cancel">キャンセル</button>
+  </form>
+</dialog>
 <footer class="wrap"><p>同じ端末とブラウザ内に自動保存します。機密データを共有端末に残さないよう注意してください。</p></footer>
 </body>
 </html>
